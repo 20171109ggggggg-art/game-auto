@@ -1,0 +1,272 @@
+package com.asyong.gameauto.core
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.os.SystemClock
+import android.view.Display
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.asyong.gameauto.BuildConfig
+import com.asyong.gameauto.games.Games
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.coroutines.resume
+
+class AutoService : AccessibilityService(), Env {
+
+    companion object {
+        val VERSION: String get() = BuildConfig.VERSION_NAME
+        @Volatile var instance: AutoService? = null
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var loopJob: Job? = null
+    private var session = ""
+    private val logs = HashMap<String, RunLog>()
+    private var current: GameModule? = null
+    private lateinit var ad: AdHandler
+    private var lastWaitLog = 0L
+
+    // 懸浮視窗
+    private var overlay: LinearLayout? = null
+    private var btn: Button? = null
+    private var statusView: TextView? = null
+
+    val isRunning: Boolean get() = loopJob?.isActive == true
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        Matcher.init(this)
+        ad = AdHandler(this, this)
+        showOverlay()
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        stopLoop("服務關閉")
+        removeOverlay()
+        scope.cancel()
+        instance = null
+        super.onDestroy()
+    }
+
+    // ───────────── Env ─────────────
+
+    override val log: RunLog
+        get() {
+            val id = current?.id ?: "general"
+            return logs.getOrPut(id) {
+                RunLog(this, id, session).also { it.line("遊戲自動 v$VERSION 開始（${current?.name ?: "一般"}，記錄資料夾：${it.relDir}）") }
+            }
+        }
+
+    override suspend fun tap(x: Int, y: Int): Boolean = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { cont ->
+            val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(p, 0, 60))
+                .build()
+            val ok = dispatchGesture(g, object : GestureResultCallback() {
+                override fun onCompleted(d: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+                override fun onCancelled(d: GestureDescription?) { if (cont.isActive) cont.resume(false) }
+            }, null)
+            if (!ok && cont.isActive) cont.resume(false)
+        }
+    }
+
+    override fun status(s: String) {
+        statusView?.post { statusView?.text = s }
+    }
+
+    override fun startAd(reason: String) {
+        current?.let { ad.start(it, reason) }
+    }
+
+    override fun back() {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+    }
+
+    // ───────────── 開始／停止 ─────────────
+
+    fun startLoop() {
+        if (isRunning) return
+        session = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        logs.clear()
+        current = null
+        ad.cancel()
+        Games.ALL.forEach { it.reset() }
+        loopJob = scope.launch {
+            while (isActive) {
+                val t0 = SystemClock.uptimeMillis()
+                try {
+                    tick()
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    log.line("⚠ 例外：${e.javaClass.simpleName} ${e.message}")
+                }
+                val interval = current?.tickMs ?: 2000L
+                delay((interval - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(300))
+            }
+        }
+        updateOverlay("執行中：請切到支援的遊戲")
+    }
+
+    fun stopLoop(reason: String = "手動停止") {
+        loopJob?.cancel()
+        loopJob = null
+        ad.cancel()
+        for ((id, lg) in logs) {
+            val g = Games.byId(id)
+            lg.line("■ $reason${g?.summary()?.let { if (it.isNotEmpty()) "：$it" else "" } ?: ""}")
+            lg.close()
+        }
+        logs.clear()
+        updateOverlay("已停止")
+    }
+
+    // ───────────── 主迴圈 ─────────────
+
+    private suspend fun tick() {
+        val pkg = topAppPackage()
+        val bmp = screenshot() ?: run { status("截圖失敗"); return }
+        try {
+            val scr = Matcher.Screen(bmp)
+            if (ad.active) {
+                ad.tick(pkg, scr)
+                return
+            }
+            val g = Games.byPkg(pkg)
+            if (g == null) {
+                status("等待支援的遊戲在前景（目前：${pkg ?: "未知"}）")
+                return
+            }
+            current = g
+            g.tick(this, scr)
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    private fun topAppPackage(): String? = try {
+        windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .maxByOrNull { it.layer }?.root?.packageName?.toString()
+            ?: rootInActiveWindow?.packageName?.toString()
+    } catch (e: Exception) {
+        rootInActiveWindow?.packageName?.toString()
+    }
+
+    private suspend fun screenshot(): Bitmap? = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { cont ->
+            try {
+                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                    override fun onSuccess(result: ScreenshotResult) {
+                        val hb = result.hardwareBuffer
+                        val bmp = try {
+                            Bitmap.wrapHardwareBuffer(hb, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                        } finally {
+                            hb.close()
+                        }
+                        if (cont.isActive) cont.resume(bmp)
+                    }
+                    override fun onFailure(errorCode: Int) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                })
+            } catch (e: Exception) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
+
+    // ───────────── 懸浮視窗 ─────────────
+
+    private fun updateOverlay(s: String) {
+        btn?.post {
+            btn?.text = if (isRunning) "■ 停止" else "▶ 開始"
+            btn?.setBackgroundColor(if (isRunning) Color.parseColor("#D32F2F") else Color.parseColor("#2E7D32"))
+            statusView?.text = s
+        }
+    }
+
+    private fun showOverlay() {
+        if (overlay != null) return
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val dp = resources.displayMetrics.density
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#B3000000"))
+            setPadding((6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
+        }
+        val b = Button(this).apply {
+            text = "▶ 開始"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setBackgroundColor(Color.parseColor("#2E7D32"))
+            setOnClickListener { if (isRunning) stopLoop() else startLoop() }
+        }
+        val t = TextView(this).apply {
+            text = "遊戲自動 v$VERSION"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            maxWidth = (200 * dp).toInt()
+        }
+        layout.addView(b, LinearLayout.LayoutParams((110 * dp).toInt(), (40 * dp).toInt()))
+        layout.addView(t)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (8 * dp).toInt()
+            y = (220 * dp).toInt()
+        }
+        // 拖曳文字區移動懸浮視窗
+        var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
+        t.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { sx = lp.x; sy = lp.y; tx = e.rawX; ty = e.rawY }
+                MotionEvent.ACTION_MOVE -> {
+                    lp.x = sx + (e.rawX - tx).toInt(); lp.y = sy + (e.rawY - ty).toInt()
+                    try { wm.updateViewLayout(layout, lp) } catch (_: Exception) {}
+                }
+            }
+            true
+        }
+        try {
+            wm.addView(layout, lp)
+            overlay = layout; btn = b; statusView = t
+        } catch (_: Exception) {}
+    }
+
+    private fun removeOverlay() {
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        overlay?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        overlay = null; btn = null; statusView = null
+    }
+}

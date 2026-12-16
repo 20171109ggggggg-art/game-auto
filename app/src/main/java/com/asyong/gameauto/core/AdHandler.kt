@@ -1,0 +1,235 @@
+package com.asyong.gameauto.core
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.delay
+
+/**
+ * 共用廣告處理（所有遊戲通用）：
+ *  - 元件文字出現「Reward in 60 seconds」這類倒數 → 等，不點
+ *  - 元件出現 Close / Skip / ✕ / 關閉 / 跳過 → 點
+ *  - 畫面出現「Reward granted ✕」→ 點 ✕
+ *  - 被帶到商店／瀏覽器 → 返回
+ *  - 認不出 → 每 15 秒存截圖＋元件樹
+ *  - 保底：150 秒沒進展 → 返回 → 點角落 → 返回並切回遊戲 → 放棄；單次最長 7 分鐘
+ */
+class AdHandler(private val svc: AccessibilityService, private val env: Env) {
+
+    companion object {
+        private const val TH_REWARD_X = 0.85f
+        private const val STALL_FIRST_MS = 150_000L
+        private const val STALL_STEP_MS = 30_000L
+        private const val AD_MAX_MS = 420_000L
+
+        private val REWARD_X = Tpl("common/tpl/reward_granted_x", 1159f, floatArrayOf(0.55f, 0.0f, 1.0f, 0.15f))
+
+        private val CLOSE_WORDS = setOf(
+            "close", "close ad", "close advertisement", "dismiss", "skip", "skip ad", "skip video", "skip ads",
+            "關閉", "关闭", "關閉廣告", "关闭广告", "跳過", "跳过", "跳過廣告", "跳过广告",
+            "×", "✕", "✖", "x", "╳"
+        )
+        private val WAIT_RE = Regex(
+            "(reward in \\d+)|(\\d+\\s*(s|sec|secs|second|seconds)\\b)|(\\d+\\s*秒)|(skip in \\d+)",
+            RegexOption.IGNORE_CASE
+        )
+        private val EXTERNAL_PKGS = setOf(
+            "com.android.vending", "com.android.chrome", "com.google.android.googlequicksearchbox",
+            "org.chromium.chrome", "com.mi.globalbrowser", "com.android.browser", "com.xiaomi.mipicks"
+        )
+    }
+
+    var active = false
+        private set
+    private var game: GameModule? = null
+    private var startAt = 0L
+    private var segAt = 0L
+    private var lastProgress = 0L
+    private var stallStep = 0
+    private var stallAt = 0L
+    private var lastDump = 0L
+
+    fun start(g: GameModule, reason: String) {
+        val now = SystemClock.uptimeMillis()
+        if (!active) startAt = now
+        active = true
+        game = g
+        segAt = now
+        lastProgress = now
+        stallStep = 0
+        lastDump = 0
+        env.log.line("▶ 進入廣告處理：$reason")
+        env.status("廣告處理中…")
+    }
+
+    fun cancel() { active = false; game = null }
+
+    private fun finish(msg: String) {
+        active = false
+        game = null
+        env.log.line(msg)
+        env.status("等待中…")
+    }
+
+    /** 每輪呼叫；pkg = 目前前景 App */
+    suspend fun tick(pkg: String?, scr: Matcher.Screen) {
+        val g = game ?: run { active = false; return }
+        val now = SystemClock.uptimeMillis()
+        val sec = (now - startAt) / 1000
+
+        // 回到遊戲畫面
+        if (pkg == g.pkg && g.isHome(scr)) {
+            when (g.onHomeDuringAd(env, scr, now - segAt)) {
+                AdHome.CONTINUE -> {
+                    val t = SystemClock.uptimeMillis()
+                    segAt = t; lastProgress = t
+                }
+                AdHome.WAIT -> {}
+                AdHome.GIVE_UP -> finish("✖ 放棄這次廣告（${sec}s）")
+                AdHome.DONE -> finish("■ 廣告結束，回到遊戲（${sec}s）")
+            }
+            return
+        }
+
+        // 跳到商店／瀏覽器 → 返回
+        if (pkg != null && pkg in EXTERNAL_PKGS) {
+            env.log.line("  廣告跳到外部（$pkg），按返回")
+            env.back()
+            delay(1500)
+            return
+        }
+
+        val nodes = scanNodes()
+        if (nodes.waitText != null) {
+            lastProgress = now
+            env.status("廣告倒數中：${nodes.waitText}（${sec}s）")
+            return
+        }
+        val hit = nodes.closeHit
+        if (hit != null) {
+            val r = hit.second
+            env.log.line("  點擊廣告按鈕「${hit.first}」於 (${r.centerX()},${r.centerY()})（${sec}s）")
+            env.log.shot(scr.bmp, "ad_click_node")
+            env.tap(r.centerX(), r.centerY())
+            lastProgress = now
+            stallStep = 0
+            delay(1500)
+            return
+        }
+
+        val rx = scr.find("reward_granted_x", REWARD_X)
+        if (rx.score >= TH_REWARD_X) {
+            val x = rx.cx + (rx.w * 0.40f).toInt()   // ✕ 在模板右端約 0.92 處
+            env.log.line("  偵測到「Reward granted ✕」（${"%.2f".format(rx.score)}），點 ✕ 於 ($x,${rx.cy})（${sec}s）")
+            env.log.shot(scr.bmp, "ad_click_reward_x")
+            env.tap(x, rx.cy)
+            lastProgress = now
+            stallStep = 0
+            delay(1500)
+            return
+        }
+
+        if (now - lastDump > 15_000) {
+            lastDump = now
+            env.log.line("  未辨識的廣告畫面（$pkg，${sec}s）：元件文字＝${nodes.summary.take(160)}")
+            val name = env.log.shot(scr.bmp, "ad_unknown")
+            env.log.text("ad_unknown_nodes", "截圖：$name\n套件：$pkg\n\n${nodes.dump}")
+        }
+        env.status("廣告中，尚未出現關閉鈕（${sec}s）")
+
+        val stuck = now - lastProgress
+        when {
+            now - startAt > AD_MAX_MS -> {
+                env.log.shot(scr.bmp, "ad_timeout")
+                env.back()
+                bringToFront(g.pkg)
+                finish("✖ 廣告處理超過 ${AD_MAX_MS / 1000} 秒，按返回並切回遊戲")
+            }
+            stallStep == 0 && stuck > STALL_FIRST_MS -> {
+                env.log.line("  ${stuck / 1000} 秒認不出按鈕，保底 1/3：按返回")
+                env.back()
+                stallStep = 1; stallAt = now
+            }
+            stallStep == 1 && now - stallAt > STALL_STEP_MS -> {
+                env.log.line("  保底 2/3：點右上、左上角常見關閉位置")
+                env.tap((scr.fullW * 0.93f).toInt(), (scr.fullH * 0.065f).toInt())
+                delay(1200)
+                env.tap((scr.fullW * 0.07f).toInt(), (scr.fullH * 0.065f).toInt())
+                stallStep = 2; stallAt = now
+            }
+            stallStep == 2 && now - stallAt > STALL_STEP_MS -> {
+                env.log.line("  保底 3/3：再按返回並切回遊戲")
+                env.back()
+                delay(1000)
+                bringToFront(g.pkg)
+                stallStep = 3; stallAt = now
+            }
+            stallStep == 3 && now - stallAt > STALL_STEP_MS -> finish("✖ 保底完成仍回不到遊戲畫面，停止處理這則廣告")
+        }
+    }
+
+    private fun bringToFront(pkg: String) {
+        svc.packageManager.getLaunchIntentForPackage(pkg)?.let {
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            try { svc.startActivity(it) } catch (_: Exception) {}
+        }
+    }
+
+    private class NodeScan(val waitText: String?, val closeHit: Pair<String, Rect>?, val summary: String, val dump: String)
+
+    private fun scanNodes(): NodeScan {
+        var waitText: String? = null
+        var close: Pair<String, Rect>? = null
+        var granted: Rect? = null
+        val texts = ArrayList<String>()
+        val dump = StringBuilder()
+        val wins: List<AccessibilityWindowInfo> = try { svc.windows } catch (e: Exception) { emptyList() }
+        for (w in wins) {
+            val root = w.root ?: continue
+            if (root.packageName?.toString() == svc.packageName) continue   // 略過自己的懸浮視窗
+            dump.append("== window type=${w.type} layer=${w.layer} pkg=${root.packageName}\n")
+            val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+            stack.add(root to 0)
+            var count = 0
+            while (stack.isNotEmpty() && count < 1500) {
+                val (node, depth) = stack.removeLast()
+                count++
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                val visible = node.isVisibleToUser && r.width() > 0 && r.height() > 0
+                if (text.isNotEmpty() || desc.isNotEmpty() || node.isClickable) {
+                    dump.append("  ".repeat(depth.coerceAtMost(20)))
+                        .append(node.className?.toString()?.substringAfterLast('.') ?: "?")
+                        .append(" text=\"").append(text).append("\" desc=\"").append(desc)
+                        .append("\" id=").append(node.viewIdResourceName ?: "")
+                        .append(" click=").append(node.isClickable)
+                        .append(" vis=").append(visible).append(' ').append(r.toShortString()).append('\n')
+                }
+                if (visible) {
+                    for (s in listOf(text, desc)) {
+                        if (s.isEmpty()) continue
+                        if (texts.size < 40) texts.add(s.take(30))
+                        val low = s.lowercase()
+                        if (waitText == null && !low.contains("granted") && WAIT_RE.containsMatchIn(low)) waitText = s
+                        if (low.contains("reward granted") || low.contains("獎勵已發放")) granted = Rect(r)
+                        if (close == null && (low in CLOSE_WORDS || low.startsWith("close ") || low.endsWith(" close")
+                                    || low.startsWith("skip ad"))) {
+                            close = s to Rect(r)
+                        }
+                    }
+                }
+                for (i in node.childCount - 1 downTo 0) node.getChild(i)?.let { stack.add(it to depth + 1) }
+            }
+        }
+        val gr = granted
+        if (close == null && gr != null) {
+            close = "Reward granted ✕" to Rect(gr.right + gr.height() / 2, gr.top, gr.right + gr.height() * 2, gr.bottom)
+        }
+        return NodeScan(waitText, close, texts.joinToString(" | "), dump.toString())
+    }
+}

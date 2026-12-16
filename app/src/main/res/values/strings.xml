@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">遊戲自動</string>
+    <string name="service_name">遊戲自動點擊</string>
+    <string name="service_desc">依前景遊戲自動執行對應的模組（目前支援 Berry Factory Tycoon：自動接訂單、VIP 看廣告接單、領取完成訂單），並自動關閉廣告。只在你按下懸浮按鈕「開始」後才會動作。</string>
+</resources>

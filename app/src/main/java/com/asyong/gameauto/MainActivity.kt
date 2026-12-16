@@ -1,0 +1,123 @@
+package com.asyong.gameauto
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.provider.Settings
+import android.text.TextUtils
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.asyong.gameauto.core.AutoService
+import com.asyong.gameauto.games.Games
+
+class MainActivity : Activity() {
+
+    private lateinit var statusTv: TextView
+    private lateinit var startBtn: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad * 2, pad, pad)
+        }
+        root.addView(TextView(this).apply {
+            text = "遊戲自動 v${AutoService.VERSION}"
+            textSize = 22f
+            setTextColor(Color.BLACK)
+        })
+        statusTv = TextView(this).apply {
+            textSize = 15f
+            setPadding(0, pad, 0, pad)
+        }
+        root.addView(statusTv)
+
+        root.addView(Button(this).apply {
+            text = "開啟無障礙設定（啟用「遊戲自動點擊」）"
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        })
+        startBtn = Button(this).apply {
+            setOnClickListener {
+                val s = AutoService.instance ?: return@setOnClickListener
+                if (s.isRunning) s.stopLoop() else s.startLoop()
+                refresh()
+            }
+        }
+        root.addView(startBtn)
+
+        root.addView(TextView(this).apply {
+            text = "支援的遊戲"
+            textSize = 17f
+            setTextColor(Color.BLACK)
+            setPadding(0, pad, 0, pad / 2)
+        })
+        for (g in Games.ALL) {
+            root.addView(Button(this).apply {
+                text = "開啟 ${g.name}"
+                setOnClickListener { packageManager.getLaunchIntentForPackage(g.pkg)?.let { startActivity(it) } }
+            })
+            root.addView(TextView(this).apply {
+                text = g.desc
+                textSize = 13f
+                setPadding(0, 0, 0, pad / 2)
+            })
+        }
+
+        root.addView(TextView(this).apply {
+            textSize = 14f
+            setPadding(0, pad, 0, 0)
+            text = """
+                使用方式：
+                1. 按「開啟無障礙設定」，在「已下載的應用程式」找到「遊戲自動點擊」並開啟。
+                   （HyperOS 若顯示「受限設定」：設定→應用程式→遊戲自動→右上角⋮→允許受限設定，再回來開啟）
+                2. 畫面左側會出現懸浮按鈕「▶ 開始」，拖曳下方文字可移動位置。
+                3. 打開遊戲，按「▶ 開始」。程式會依前景遊戲自動切換對應模組。
+
+                廣告處理（所有遊戲共用）：
+                • 「Reward in xx seconds」倒數中 → 等倒數完
+                • Close／Skip／✕／關閉／跳過、「Reward granted ✕」→ 自動點
+                • 跳到商店或瀏覽器 → 自動返回
+                • 150 秒認不出 → 依序：返回 → 點角落 → 返回並切回遊戲
+
+                記錄位置：下載/GameAuto/<遊戲>/<開始時間>/
+                  run.log（文字記錄）、*.jpg（截圖）、*_nodes.txt（廣告畫面元件）
+                出問題時把整個資料夾傳給我即可。
+
+                建議：設定→電池→本 App 設為「無限制」，避免背景被系統關掉。
+            """.trimIndent()
+        })
+
+        setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    private fun refresh() {
+        val svc = AutoService.instance
+        statusTv.text = when {
+            !isServiceEnabled() || svc == null -> "狀態：❌ 無障礙服務未啟用"
+            svc.isRunning -> "狀態：✅ 執行中"
+            else -> "狀態：⏸ 服務已啟用，尚未開始"
+        }
+        startBtn.isEnabled = svc != null
+        startBtn.text = if (svc?.isRunning == true) "■ 停止" else "▶ 開始自動"
+    }
+
+    private fun isServiceEnabled(): Boolean {
+        val target = ComponentName(this, AutoService::class.java).flattenToString()
+        val list = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+        val sp = TextUtils.SimpleStringSplitter(':').apply { setString(list) }
+        for (s in sp) if (s.equals(target, ignoreCase = true)) return true
+        return false
+    }
+}
