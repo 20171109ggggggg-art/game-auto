@@ -55,18 +55,28 @@ class AutoService : AccessibilityService(), Env {
 
     val isRunning: Boolean get() = loopJob?.isActive == true
 
+    // 浮球顯示控制：只在支援的遊戲出現；按 ✕ 收起後，離開遊戲再回來才會再出現
+    private var watchJob: Job? = null
+    @Volatile private var manualHidden = false
+    @Volatile private var overlayShown = false
+    private var lastWasGame = false
+    private var nonGameCount = 0
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         Matcher.init(this)
         ad = AdHandler(this, this)
         showOverlay()
+        setOverlayVisible(false)
+        startWatcher()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        watchJob?.cancel()
         stopLoop("服務關閉")
         removeOverlay()
         scope.cancel()
@@ -202,6 +212,54 @@ class AutoService : AccessibilityService(), Env {
         }
     }
 
+    // ───────────── 浮球自動顯示／隱藏 ─────────────
+
+    /** 每秒看一次前景：在支援的遊戲 → 顯示；離開遊戲（連續 2 秒）→ 隱藏並停止（廣告處理中除外） */
+    private fun startWatcher() {
+        watchJob?.cancel()
+        watchJob = scope.launch {
+            while (isActive) {
+                try {
+                    val pkg = withContext(Dispatchers.Main) { topAppPackage() }
+                    val isGame = Games.byPkg(pkg) != null
+                    if (isGame) {
+                        nonGameCount = 0
+                        if (!lastWasGame) manualHidden = false      // 重新進入遊戲 → 取消手動隱藏
+                        lastWasGame = true
+                        if (!manualHidden && !overlayShown) setOverlayVisible(true)
+                    } else if (pkg != null && pkg != packageName && !ad.active) {
+                        nonGameCount++
+                        if (nonGameCount >= 2) {
+                            lastWasGame = false
+                            if (isRunning) stopLoop("離開遊戲，自動停止")
+                            if (overlayShown) setOverlayVisible(false)
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                }
+                delay(1000)
+            }
+        }
+    }
+
+    /** 讓主畫面的「顯示懸浮按鈕」使用：取消手動隱藏，回到遊戲時就會出現 */
+    fun unhideOverlay() {
+        manualHidden = false
+        lastWasGame = false
+    }
+
+    private fun setOverlayVisible(v: Boolean) {
+        overlayShown = v
+        overlay?.post { overlay?.visibility = if (v) android.view.View.VISIBLE else android.view.View.GONE }
+    }
+
+    private fun hideByUser() {
+        if (isRunning) stopLoop("按 ✕ 收起浮球，自動停止")
+        manualHidden = true
+        setOverlayVisible(false)
+    }
+
     // ───────────── 懸浮視窗 ─────────────
 
     private fun updateOverlay(s: String) {
@@ -234,7 +292,17 @@ class AutoService : AccessibilityService(), Env {
             textSize = 11f
             maxWidth = (200 * dp).toInt()
         }
-        layout.addView(b, LinearLayout.LayoutParams((110 * dp).toInt(), (40 * dp).toInt()))
+        val close = Button(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setBackgroundColor(Color.parseColor("#616161"))
+            setOnClickListener { hideByUser() }
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(b, LinearLayout.LayoutParams((100 * dp).toInt(), (40 * dp).toInt()))
+        row.addView(close, LinearLayout.LayoutParams((40 * dp).toInt(), (40 * dp).toInt()).apply { leftMargin = (4 * dp).toInt() })
+        layout.addView(row)
         layout.addView(t)
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,

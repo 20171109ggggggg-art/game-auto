@@ -44,10 +44,11 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         })
         startBtn = Button(this).apply {
+            text = "顯示懸浮按鈕（回到遊戲時出現）"
             setOnClickListener {
                 val s = AutoService.instance ?: return@setOnClickListener
-                if (s.isRunning) s.stopLoop() else s.startLoop()
-                refresh()
+                s.unhideOverlay()
+                android.widget.Toast.makeText(this@MainActivity, "回到遊戲時懸浮按鈕就會出現", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
         root.addView(startBtn)
@@ -77,8 +78,12 @@ class MainActivity : Activity() {
                 使用方式：
                 1. 按「開啟無障礙設定」，在「已下載的應用程式」找到「遊戲自動點擊」並開啟。
                    （HyperOS 若顯示「受限設定」：設定→應用程式→遊戲自動→右上角⋮→允許受限設定，再回來開啟）
-                2. 畫面左側會出現懸浮按鈕「▶ 開始」，拖曳下方文字可移動位置。
-                3. 打開遊戲，按「▶ 開始」。程式會依前景遊戲自動切換對應模組。
+                2. 打開支援的遊戲，左側會自動出現懸浮按鈕「▶ 開始 ✕」，拖曳下方文字可移動位置。
+                3. 按「▶ 開始」。程式會依前景遊戲自動切換對應模組。
+
+                懸浮按鈕：
+                • 只在支援的遊戲裡出現，離開遊戲自動隱藏（執行中會自動停止；看廣告跳到商店時不受影響）
+                • 按「✕」收起並停止；離開遊戲再回來就會再出現
 
                 廣告處理（所有遊戲共用）：
                 • 「Reward in xx seconds」倒數中 → 等倒數完
@@ -110,7 +115,6 @@ class MainActivity : Activity() {
             else -> "狀態：⏸ 服務已啟用，尚未開始"
         }
         startBtn.isEnabled = svc != null
-        startBtn.text = if (svc?.isRunning == true) "■ 停止" else "▶ 開始自動"
     }
 
     private fun isServiceEnabled(): Boolean {
