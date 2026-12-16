@@ -28,7 +28,7 @@ enum class AdHome {
 /**
  * 每款遊戲一個模組。新增遊戲：
  *  1. 在 games/ 新增一個繼承 GameModule 的 object
- *  2. 模板圖放 assets/<id>/tpl/*.png
+ *  2. 模板圖放 assets/<id>/tpl/ 資料夾（png）
  *  3. 加進 Games.ALL，並在 AndroidManifest.xml 的 <queries> 加上遊戲套件名稱
  */
 abstract class GameModule {
