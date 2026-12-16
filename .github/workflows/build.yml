@@ -30,6 +30,9 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "使用固定簽章（$(stat -c%s "$RUNNER_TEMP/release.jks") bytes）"
+          else
+            echo "::warning::沒有 KEYSTORE_B64，改用臨時 debug 簽章"
           fi
 
       - name: 編譯 release APK
