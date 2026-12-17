@@ -21,13 +21,16 @@ object BerryFactory : GameModule() {
     override val id = "berry"
     override val name = "Berry Factory Tycoon"
     override val pkg = "com.mysterytag.berryfactory"
-    override val desc = "倉庫畫面：綠色 ACCEPT 直接接、VIP 看廣告接、完成訂單點 GET、廣告載入失敗自動 TRY AGAIN、寶箱 CLAIM"
+    override val desc = "倉庫畫面：綠色 ACCEPT 直接接、VIP 看廣告接、完成訂單點 GET、廣告載入失敗自動 TRY AGAIN、寶箱 CLAIM、物流辦公室 ACCEPT、叫醒堆高機"
 
     private const val REF = 1159f
     private val WAREHOUSE = Tpl("berry/tpl/warehouse", REF, floatArrayOf(0.40f, 0.07f, 0.85f, 0.15f))
     private val ACCEPT_GREEN = Tpl("berry/tpl/accept_green", REF, floatArrayOf(0.35f, 0.88f, 0.80f, 0.99f))
     private val ACCEPT_AD = Tpl("berry/tpl/accept_ad", REF, floatArrayOf(0.35f, 0.88f, 0.80f, 0.99f))
     private val GET_GREEN = Tpl("berry/tpl/get_green", REF, floatArrayOf(0.70f, 0.27f, 0.95f, 0.37f))
+    private val LOGI_ACCEPT = Tpl("berry/tpl/logistics_accept", REF, floatArrayOf(0.65f, 0.33f, 0.97f, 0.50f))
+    private val ASLEEP = Tpl("berry/tpl/forklift_asleep", REF, floatArrayOf(0.25f, 0.33f, 0.80f, 0.50f))
+    private const val TH_ASLEEP = 0.72f
     private val CLAIM = Tpl("berry/tpl/claim", REF, floatArrayOf(0.20f, 0.72f, 0.80f, 0.92f))
     private val TRY_AGAIN = Tpl("berry/tpl/try_again", REF, floatArrayOf(0.20f, 0.50f, 0.80f, 0.68f))
 
@@ -42,14 +45,16 @@ object BerryFactory : GameModule() {
     private var nGet = 0
     private var nTry = 0
     private var nClaim = 0
+    private var nLogi = 0
+    private var nWake = 0
     private var tryInRow = 0
     private var lastNotHomeLog = 0L
 
     override fun reset() {
-        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; tryInRow = 0; lastNotHomeLog = 0
+        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; tryInRow = 0; lastNotHomeLog = 0
     }
 
-    override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim"
+    override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim、物流辦公室 ACCEPT $nLogi、叫醒堆高機 $nWake"
 
     private fun f(x: Float) = "%.2f".format(x)
 
@@ -96,6 +101,31 @@ object BerryFactory : GameModule() {
             env.log.line("✔ 訂單完成，點 GET（${f(get.score)}）於 (${get.cx},${get.cy})　累計 $nGet")
             env.tap(get.cx, get.cy)
             env.status("已領取 GET（$nGet）")
+            delay(1500)
+            return
+        }
+
+        // 物流辦公室訂單（中間區塊右側綠色 ACCEPT）
+        val logi = scr.find("logistics_accept", LOGI_ACCEPT)
+        if (logi.score >= TH_BUTTON && scr.isGreen(logi)) {
+            nLogi++
+            env.log.line("✔ 物流辦公室訂單，點 ACCEPT（${f(logi.score)}）於 (${logi.cx},${logi.cy})　累計 $nLogi")
+            env.tap(logi.cx, logi.cy)
+            env.status("已接物流辦公室訂單（$nLogi）")
+            delay(1500)
+            return
+        }
+
+        // 堆高機睡著（THE FORKLIFT FELL ASLEEP! WAKE IT UP）→ 點右邊打瞌睡的頭像
+        val zz = scr.find("forklift_asleep", ASLEEP)
+        if (zz.score >= TH_ASLEEP) {
+            nWake++
+            val x = zz.cx + (scr.fullW * 0.333f).toInt()
+            val y = zz.cy + (scr.fullW * 0.013f).toInt()
+            env.log.line("✔ 堆高機睡著了，點頭像叫醒（${f(zz.score)}）於 ($x,$y)　累計 $nWake")
+            env.log.shot(scr.bmp, "forklift_asleep")
+            env.tap(x, y)
+            env.status("已叫醒堆高機（$nWake）")
             delay(1500)
             return
         }
