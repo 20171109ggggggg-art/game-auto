@@ -32,6 +32,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         private val CORNER_TPLS = listOf(
             "右上 »" to Tpl("common/tpl/skip_dark_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.10f)),
             "右上 ✕" to Tpl("common/tpl/x_dark_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.10f)),
+            "右上圓形 ✕" to Tpl("common/tpl/x_circle_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)),
         )
 
         private val CLOSE_WORDS = setOf(
