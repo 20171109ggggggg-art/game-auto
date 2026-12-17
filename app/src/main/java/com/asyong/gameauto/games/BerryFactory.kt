@@ -21,7 +21,7 @@ object BerryFactory : GameModule() {
     override val id = "berry"
     override val name = "Berry Factory Tycoon"
     override val pkg = "com.mysterytag.berryfactory"
-    override val desc = "倉庫畫面：綠色 ACCEPT 直接接、VIP 看廣告接、完成訂單點 GET、廣告載入失敗自動 TRY AGAIN、寶箱 CLAIM、物流辦公室 ACCEPT、叫醒堆高機；新訂單優先選金幣／鈔票以外的獎勵"
+    override val desc = "倉庫畫面：綠色 ACCEPT 直接接、VIP 看廣告接、完成訂單點 GET、廣告載入失敗自動 TRY AGAIN、寶箱 CLAIM、物流辦公室 ACCEPT、叫醒堆高機；新訂單優先選金幣／鈔票以外的獎勵、看廣告 REWARD X2；等新訂單時到物流辦公室看廣告 SKIP 5 MIN"
 
     private const val REF = 1159f
     private val WAREHOUSE = Tpl("berry/tpl/warehouse", REF, floatArrayOf(0.40f, 0.07f, 0.85f, 0.15f))
@@ -68,6 +68,72 @@ object BerryFactory : GameModule() {
         return true
     }
 
+    // REWARD X2（訂單面板裡的藍色 ▶ REWARD X2，看廣告獎勵加倍）
+    private val REWARD_X2 = Tpl("berry/tpl/reward_x2", REF, floatArrayOf(0.35f, 0.80f, 0.80f, 0.93f))
+    private var x2Used = false
+    private var nX2 = 0
+
+    // 等待新訂單時：倉庫 ✕ → 主畫面錘子 → 物流辦公室看廣告 SKIP 5 MIN → ✕ → 主畫面倉庫按鈕 → 倉庫
+    private val MAIN_HAMMER = Tpl("berry/tpl/main_hammer", REF, floatArrayOf(0.10f, 0.88f, 0.40f, 1.0f))
+    private val MAIN_WAREHOUSE = Tpl("berry/tpl/main_warehouse", REF, floatArrayOf(0.60f, 0.88f, 0.90f, 1.0f))
+    private val OFFICE_TITLE = Tpl("berry/tpl/office_title", REF, floatArrayOf(0.15f, 0.09f, 0.85f, 0.18f))
+    private val SKIP5 = Tpl("berry/tpl/skip5", REF, floatArrayOf(0.15f, 0.60f, 0.55f, 0.73f))
+    private const val WH_CLOSE_X = 1066; private const val WH_CLOSE_Y = 308
+    private const val OFFICE_CLOSE_X = 1042; private const val OFFICE_CLOSE_Y = 347
+    private const val SKIP_TRIP_INTERVAL_MS = 150_000L
+    private const val NAV_TIMEOUT_MS = 60_000L
+    private enum class Nav { NONE, TO_HAMMER, IN_OFFICE, TO_WAREHOUSE }
+    private var nav = Nav.NONE
+    private var navAt = 0L
+    private var navTries = 0
+    private var lastSkipTrip = 0L
+    private var nSkip = 0
+
+    private fun setNav(n: Nav) { nav = n; navAt = SystemClock.uptimeMillis(); navTries = 0 }
+    private suspend fun tapRef(env: Env, scr: Matcher.Screen, x: Int, y: Int) {
+        val k = scr.fullW / REF
+        env.tap((x * k).toInt(), (y * k).toInt())
+    }
+
+    /** 物流辦公室畫面 */
+    private suspend fun handleOffice(env: Env, scr: Matcher.Screen) {
+        if (nav == Nav.NONE) { env.status("物流辦公室（不在自動流程中，不動作）"); return }
+        val sk = scr.find("skip5", SKIP5)
+        if (sk.score >= TH_BUTTON && scr.isGreen(sk) && nav != Nav.TO_WAREHOUSE) {
+            nSkip++
+            env.log.line("▶ 物流辦公室：點「▶ SKIP 5 MIN」看廣告加速（${f(sk.score)}）於 (${sk.cx},${sk.cy})　累計 $nSkip")
+            env.log.shot(scr.bmp, "office_skip")
+            env.tap(sk.cx, sk.cy)
+            setNav(Nav.TO_WAREHOUSE)          // 廣告看完回到這裡就關掉回倉庫
+            env.startAd("物流辦公室 SKIP 5 MIN")
+            return
+        }
+        env.log.line("  物流辦公室：${if (nav == Nav.TO_WAREHOUSE) "加速完成" else "SKIP 5 MIN 目前不能按（冷卻中或沒有進行中的訂單）"}，點 ✕ 回主畫面")
+        tapRef(env, scr, OFFICE_CLOSE_X, OFFICE_CLOSE_Y)
+        setNav(Nav.TO_WAREHOUSE)
+        env.status("返回主畫面…")
+        delay(1500)
+    }
+
+    /** 主畫面（底下有錘子、倉庫按鈕） */
+    private suspend fun handleMain(env: Env, scr: Matcher.Screen, ham: com.asyong.gameauto.core.Hit) {
+        if (nav == Nav.TO_HAMMER || (nav == Nav.IN_OFFICE && navTries < 3)) {
+            if (nav == Nav.IN_OFFICE) navTries++ else { nav = Nav.IN_OFFICE; navAt = SystemClock.uptimeMillis(); navTries = 1 }
+            env.log.line("  主畫面：點錘子進物流辦公室（${f(ham.score)}）於 (${ham.cx},${ham.cy})")
+            env.tap(ham.cx, ham.cy)
+            env.status("進入物流辦公室…")
+            delay(2000)
+            return
+        }
+        // 其他情況（流程結束、或手動回到主畫面）→ 回倉庫
+        val wb = scr.find("main_warehouse", MAIN_WAREHOUSE)
+        env.log.line("  主畫面：點倉庫按鈕回倉庫（${f(wb.score)}）")
+        if (wb.score >= TH_BUTTON) env.tap(wb.cx, wb.cy) else tapRef(env, scr, 868, 2455)
+        setNav(Nav.TO_WAREHOUSE)
+        env.status("回到倉庫…")
+        delay(2000)
+    }
+
     private val CLAIM = Tpl("berry/tpl/claim", REF, floatArrayOf(0.20f, 0.72f, 0.80f, 0.92f))
     private val TRY_AGAIN = Tpl("berry/tpl/try_again", REF, floatArrayOf(0.20f, 0.50f, 0.80f, 0.68f))
 
@@ -88,14 +154,18 @@ object BerryFactory : GameModule() {
     private var lastNotHomeLog = 0L
 
     override fun reset() {
-        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; nPick = 0; lastPickAt = 0; tryInRow = 0; lastNotHomeLog = 0
+        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; nPick = 0; lastPickAt = 0; x2Used = false; nX2 = 0; nav = Nav.NONE; lastSkipTrip = 0; nSkip = 0; tryInRow = 0; lastNotHomeLog = 0
     }
 
-    override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim、物流辦公室 ACCEPT $nLogi、叫醒堆高機 $nWake、選非金錢獎勵 $nPick"
+    override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim、物流辦公室 ACCEPT $nLogi、叫醒堆高機 $nWake、選非金錢獎勵 $nPick、REWARD X2 $nX2、辦公室加速 $nSkip"
 
     private fun f(x: Float) = "%.2f".format(x)
 
-    override fun isHome(scr: Matcher.Screen) = scr.find("warehouse", WAREHOUSE).score >= TH_HOME
+    /** 廣告結束會回到的畫面：倉庫、物流辦公室、主畫面 */
+    override fun isHome(scr: Matcher.Screen) =
+        scr.find("warehouse", WAREHOUSE).score >= TH_HOME ||
+        scr.find("office_title", OFFICE_TITLE).score >= TH_BUTTON ||
+        scr.find("main_hammer", MAIN_HAMMER).score >= TH_BUTTON
 
     override suspend fun tick(env: Env, scr: Matcher.Screen) {
         val wh = scr.find("warehouse", WAREHOUSE)
@@ -111,6 +181,15 @@ object BerryFactory : GameModule() {
                 return
             }
             val now = SystemClock.uptimeMillis()
+            if (nav != Nav.NONE && now - navAt > NAV_TIMEOUT_MS) {
+                env.log.line("⚠ 物流辦公室流程 ${NAV_TIMEOUT_MS / 1000} 秒沒完成，放棄這趟")
+                env.log.shot(scr.bmp, "nav_timeout")
+                setNav(Nav.TO_WAREHOUSE)
+            }
+            val off = scr.find("office_title", OFFICE_TITLE)
+            if (off.score >= TH_BUTTON) { handleOffice(env, scr); return }
+            val ham = scr.find("main_hammer", MAIN_HAMMER)
+            if (ham.score >= TH_BUTTON) { handleMain(env, scr, ham); return }
             if (now - lastNotHomeLog > 120_000) {
                 lastNotHomeLog = now
                 env.log.line("  遊戲在前景但不是倉庫畫面（WAREHOUSE=${f(wh.score)}），等待中")
@@ -118,6 +197,11 @@ object BerryFactory : GameModule() {
             }
             env.status("請打開倉庫（WAREHOUSE）畫面")
             return
+        }
+
+        if (nav != Nav.NONE) {
+            if (nav == Nav.TO_WAREHOUSE) env.log.line("  已回到倉庫")
+            nav = Nav.NONE
         }
 
         // 影片沒載入（不在廣告模式時也可能出現，例如上次放棄後）
@@ -174,11 +258,26 @@ object BerryFactory : GameModule() {
             if (pickNonMoney(env, scr)) return
         }
 
+        // 一般訂單的「▶ REWARD X2」：每張訂單看一次廣告把獎勵加倍
+        if (acc0.score >= TH_BUTTON && scr.isGreen(acc0) && !x2Used) {
+            val x2 = scr.find("reward_x2", REWARD_X2)
+            if (x2.score >= TH_BUTTON && scr.isBlue(x2)) {
+                x2Used = true
+                nX2++
+                env.log.line("▶ 點「REWARD X2」看廣告（${f(x2.score)}）於 (${x2.cx},${x2.cy})　累計 $nX2")
+                env.log.shot(scr.bmp, "reward_x2")
+                env.tap(x2.cx, x2.cy)
+                env.startAd("REWARD X2")
+                return
+            }
+        }
+
         // 圖2：VIP（藍色 ▶ ACCEPT，要看廣告）— 先判斷，因為形狀跟綠色 ACCEPT 很像
         val vip = scr.find("accept_ad", ACCEPT_AD)
         if (vip.score >= TH_BUTTON && scr.isBlue(vip)) {
             nVip++
             tryInRow = 0
+            x2Used = false
             env.log.line("▶ VIP 訂單，點「▶ ACCEPT」看廣告（${f(vip.score)}）於 (${vip.cx},${vip.cy})　累計 $nVip")
             env.log.shot(scr.bmp, "vip_order")
             env.tap(vip.cx, vip.cy)
@@ -190,6 +289,7 @@ object BerryFactory : GameModule() {
         val acc = scr.find("accept_green", ACCEPT_GREEN)
         if (acc.score >= TH_BUTTON && scr.isGreen(acc)) {
             nAccept++
+            x2Used = false
             env.log.line("✔ 一般訂單，點 ACCEPT（${f(acc.score)}）於 (${acc.cx},${acc.cy})　累計 $nAccept")
             env.tap(acc.cx, acc.cy)
             env.status("已接一般訂單（$nAccept）")
@@ -197,6 +297,17 @@ object BerryFactory : GameModule() {
             return
         }
 
+        // 沒事可做（等新訂單）→ 每 2.5 分鐘去物流辦公室看廣告加速一次
+        val now = SystemClock.uptimeMillis()
+        if (now - lastSkipTrip > SKIP_TRIP_INTERVAL_MS) {
+            lastSkipTrip = now
+            env.log.line("▶ 等待新訂單中，去物流辦公室看廣告加速：點倉庫 ✕ 回主畫面")
+            tapRef(env, scr, WH_CLOSE_X, WH_CLOSE_Y)
+            setNav(Nav.TO_HAMMER)
+            env.status("前往物流辦公室…")
+            delay(2000)
+            return
+        }
         env.status("倉庫：等待新訂單…（接 $nAccept／VIP $nVip／GET $nGet）")
     }
 
