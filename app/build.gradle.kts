@@ -11,8 +11,8 @@ android {
         applicationId = "com.asyong.gameauto"
         minSdk = 30            // 無障礙截圖 takeScreenshot 需要 Android 11 以上
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.008"
+        versionCode = 9
+        versionName = "1.009"
     }
 
     val ksPath: String? = System.getenv("KEYSTORE_FILE")

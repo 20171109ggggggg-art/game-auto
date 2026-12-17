@@ -21,7 +21,7 @@ object BerryFactory : GameModule() {
     override val id = "berry"
     override val name = "Berry Factory Tycoon"
     override val pkg = "com.mysterytag.berryfactory"
-    override val desc = "倉庫畫面：綠色 ACCEPT 直接接、VIP 看廣告接、完成訂單點 GET、廣告載入失敗自動 TRY AGAIN、寶箱 CLAIM、物流辦公室 ACCEPT、叫醒堆高機"
+    override val desc = "倉庫畫面：綠色 ACCEPT 直接接、VIP 看廣告接、完成訂單點 GET、廣告載入失敗自動 TRY AGAIN、寶箱 CLAIM、物流辦公室 ACCEPT、叫醒堆高機；新訂單優先選金幣／鈔票以外的獎勵"
 
     private const val REF = 1159f
     private val WAREHOUSE = Tpl("berry/tpl/warehouse", REF, floatArrayOf(0.40f, 0.07f, 0.85f, 0.15f))
@@ -31,6 +31,43 @@ object BerryFactory : GameModule() {
     private val LOGI_ACCEPT = Tpl("berry/tpl/logistics_accept", REF, floatArrayOf(0.65f, 0.33f, 0.97f, 0.50f))
     private val ASLEEP = Tpl("berry/tpl/forklift_asleep", REF, floatArrayOf(0.25f, 0.33f, 0.80f, 0.50f))
     private const val TH_ASLEEP = 0.72f
+    /** 右下角 3 個訂單頭像，獎勵小圖示在頭像右下（1159 寬座標）；金幣＋鈔票圖示 = 金錢獎勵 */
+    private val SLOT_AVATAR_Y = intArrayOf(2090, 2255, 2420)
+    private const val SLOT_AVATAR_X = 998
+    private const val SLOT_BADGE_DY = 43
+    private const val TH_MONEY = 0.70f
+    private const val PICK_GUARD_MS = 20_000L
+    private var lastPickAt = 0L
+    private var nPick = 0
+    private fun moneyTpl(i: Int): Tpl {
+        val cy = (SLOT_AVATAR_Y[i] + SLOT_BADGE_DY) / 2576f
+        return Tpl("berry/tpl/money_badge", REF, floatArrayOf(960f / REF, cy - 80f / 2576f, 1120f / REF, cy + 80f / 2576f))
+    }
+
+    /** 有訂單可接時：3 個訂單裡若有「金幣／鈔票以外」的獎勵，先點選它（由上往下第一個）；回傳 true 表示這輪已點選 */
+    private suspend fun pickNonMoney(env: Env, scr: Matcher.Screen): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastPickAt < PICK_GUARD_MS) return false
+        val scores = (0..2).map { scr.find("money_badge", moneyTpl(it)).score }
+        val pick = scores.indexOfFirst { it < TH_MONEY }
+        if (pick < 0) {
+            lastPickAt = now
+            env.log.line("  3 個訂單都是金幣／鈔票獎勵（${scores.joinToString("/") { f(it) }}），接目前這張")
+            return false
+        }
+        lastPickAt = now
+        nPick++
+        val k = scr.fullW / REF
+        val x = (SLOT_AVATAR_X * k).toInt()
+        val y = (SLOT_AVATAR_Y[pick] * k).toInt()
+        env.log.line("▶ 選非金錢獎勵：第 ${pick + 1} 個訂單（金錢吻合度 ${scores.joinToString("/") { f(it) }}）於 ($x,$y)")
+        env.log.shot(scr.bmp, "pick_reward")
+        env.tap(x, y)
+        env.status("已選第 ${pick + 1} 個訂單（非金幣獎勵）")
+        delay(1500)
+        return true
+    }
+
     private val CLAIM = Tpl("berry/tpl/claim", REF, floatArrayOf(0.20f, 0.72f, 0.80f, 0.92f))
     private val TRY_AGAIN = Tpl("berry/tpl/try_again", REF, floatArrayOf(0.20f, 0.50f, 0.80f, 0.68f))
 
@@ -51,10 +88,10 @@ object BerryFactory : GameModule() {
     private var lastNotHomeLog = 0L
 
     override fun reset() {
-        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; tryInRow = 0; lastNotHomeLog = 0
+        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; nPick = 0; lastPickAt = 0; tryInRow = 0; lastNotHomeLog = 0
     }
 
-    override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim、物流辦公室 ACCEPT $nLogi、叫醒堆高機 $nWake"
+    override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim、物流辦公室 ACCEPT $nLogi、叫醒堆高機 $nWake、選非金錢獎勵 $nPick"
 
     private fun f(x: Float) = "%.2f".format(x)
 
@@ -128,6 +165,13 @@ object BerryFactory : GameModule() {
             env.status("已叫醒堆高機（$nWake）")
             delay(1500)
             return
+        }
+
+        // 下方有新訂單可接 → 先依獎勵挑訂單（金幣／鈔票以外優先）
+        val vip0 = scr.find("accept_ad", ACCEPT_AD)
+        val acc0 = scr.find("accept_green", ACCEPT_GREEN)
+        if ((vip0.score >= TH_BUTTON && scr.isBlue(vip0)) || (acc0.score >= TH_BUTTON && scr.isGreen(acc0))) {
+            if (pickNonMoney(env, scr)) return
         }
 
         // 圖2：VIP（藍色 ▶ ACCEPT，要看廣告）— 先判斷，因為形狀跟綠色 ACCEPT 很像
