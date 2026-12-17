@@ -60,6 +60,11 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     private var stallAt = 0L
     private var lastDump = 0L
     private var wasCounting = false
+    // 倒數文字停住偵測：同一段倒數文字超過 STALE_MS 沒變，視為倒數已結束（有些廣告會殘留「1s」）
+    private var waitTextSeen: String? = null
+    private var waitTextSince = 0L
+    private val STALE_MS = 8_000L
+    private var staleLogged = false
 
     fun start(g: GameModule, reason: String) {
         val now = SystemClock.uptimeMillis()
@@ -71,6 +76,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         stallStep = 0
         lastDump = 0
         wasCounting = false
+        waitTextSeen = null
         env.log.line("▶ 進入廣告處理：$reason")
         env.status("廣告處理中…")
     }
@@ -115,11 +121,27 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         (env as? AutoService)?.step = "讀取廣告元件"
         val nodes = scanNodes()
         (env as? AutoService)?.step = "廣告判斷"
-        if (nodes.waitText != null) {
-            if (!wasCounting) env.log.line("  廣告倒數中：${nodes.waitText}（${sec}s）")
+        var waitText = nodes.waitText
+        if (waitText != null) {
+            if (waitText != waitTextSeen) {
+                waitTextSeen = waitText
+                waitTextSince = now
+                staleLogged = false
+            } else if (now - waitTextSince > STALE_MS) {
+                if (!staleLogged) {
+                    staleLogged = true
+                    env.log.line("  倒數文字「$waitText」停住超過 ${STALE_MS / 1000} 秒，視為倒數已結束（${sec}s）")
+                }
+                waitText = null
+            }
+        } else {
+            waitTextSeen = null
+        }
+        if (waitText != null) {
+            if (!wasCounting) env.log.line("  廣告倒數中：${waitText}（${sec}s）")
             wasCounting = true
             lastProgress = now
-            env.status("廣告倒數中：${nodes.waitText}（${sec}s）")
+            env.status("廣告倒數中：${waitText}（${sec}s）")
             return
         }
         if (wasCounting) {
