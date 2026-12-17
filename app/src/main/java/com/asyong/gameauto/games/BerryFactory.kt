@@ -21,13 +21,14 @@ object BerryFactory : GameModule() {
     override val id = "berry"
     override val name = "Berry Factory Tycoon"
     override val pkg = "com.mysterytag.berryfactory"
-    override val desc = "倉庫畫面：綠色 ACCEPT 直接接、VIP 看廣告接、完成訂單點 GET、廣告載入失敗自動 TRY AGAIN"
+    override val desc = "倉庫畫面：綠色 ACCEPT 直接接、VIP 看廣告接、完成訂單點 GET、廣告載入失敗自動 TRY AGAIN、寶箱 CLAIM"
 
     private const val REF = 1159f
     private val WAREHOUSE = Tpl("berry/tpl/warehouse", REF, floatArrayOf(0.40f, 0.07f, 0.85f, 0.15f))
     private val ACCEPT_GREEN = Tpl("berry/tpl/accept_green", REF, floatArrayOf(0.35f, 0.88f, 0.80f, 0.99f))
     private val ACCEPT_AD = Tpl("berry/tpl/accept_ad", REF, floatArrayOf(0.35f, 0.88f, 0.80f, 0.99f))
     private val GET_GREEN = Tpl("berry/tpl/get_green", REF, floatArrayOf(0.70f, 0.27f, 0.95f, 0.37f))
+    private val CLAIM = Tpl("berry/tpl/claim", REF, floatArrayOf(0.20f, 0.72f, 0.80f, 0.92f))
     private val TRY_AGAIN = Tpl("berry/tpl/try_again", REF, floatArrayOf(0.20f, 0.50f, 0.80f, 0.68f))
 
     private const val TH_HOME = 0.75f
@@ -40,14 +41,15 @@ object BerryFactory : GameModule() {
     private var nVip = 0
     private var nGet = 0
     private var nTry = 0
+    private var nClaim = 0
     private var tryInRow = 0
     private var lastNotHomeLog = 0L
 
     override fun reset() {
-        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; tryInRow = 0; lastNotHomeLog = 0
+        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; tryInRow = 0; lastNotHomeLog = 0
     }
 
-    override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry"
+    override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim"
 
     private fun f(x: Float) = "%.2f".format(x)
 
@@ -56,6 +58,16 @@ object BerryFactory : GameModule() {
     override suspend fun tick(env: Env, scr: Matcher.Screen) {
         val wh = scr.find("warehouse", WAREHOUSE)
         if (wh.score < TH_HOME) {
+            // 寶箱開完的 REWARD OVERVIEW → 綠色 CLAIM
+            val cl = scr.find("claim", CLAIM)
+            if (cl.score >= TH_BUTTON && scr.isGreen(cl)) {
+                nClaim++
+                env.log.line("✔ 寶箱獎勵，點 CLAIM（${f(cl.score)}）於 (${cl.cx},${cl.cy})　累計 $nClaim")
+                env.tap(cl.cx, cl.cy)
+                env.status("已領取寶箱（$nClaim）")
+                delay(1500)
+                return
+            }
             val now = SystemClock.uptimeMillis()
             if (now - lastNotHomeLog > 120_000) {
                 lastNotHomeLog = now

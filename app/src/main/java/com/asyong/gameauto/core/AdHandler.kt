@@ -51,6 +51,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     private var stallStep = 0
     private var stallAt = 0L
     private var lastDump = 0L
+    private var wasCounting = false
 
     fun start(g: GameModule, reason: String) {
         val now = SystemClock.uptimeMillis()
@@ -61,6 +62,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         lastProgress = now
         stallStep = 0
         lastDump = 0
+        wasCounting = false
         env.log.line("▶ 進入廣告處理：$reason")
         env.status("廣告處理中…")
     }
@@ -102,11 +104,22 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             return
         }
 
+        (env as? AutoService)?.step = "讀取廣告元件"
         val nodes = scanNodes()
+        (env as? AutoService)?.step = "廣告判斷"
         if (nodes.waitText != null) {
+            if (!wasCounting) env.log.line("  廣告倒數中：${nodes.waitText}（${sec}s）")
+            wasCounting = true
             lastProgress = now
             env.status("廣告倒數中：${nodes.waitText}（${sec}s）")
             return
+        }
+        if (wasCounting) {
+            // 倒數剛結束：存一次畫面與元件，方便確認接下來該點哪裡
+            wasCounting = false
+            env.log.line("  廣告倒數結束（${sec}s）：元件文字＝${nodes.summary.take(160)}")
+            val name = env.log.shot(scr.bmp, "ad_after_countdown")
+            env.log.text("ad_after_countdown_nodes", "截圖：$name\n\n${nodes.dump}")
         }
         val hit = nodes.closeHit
         if (hit != null) {
@@ -120,6 +133,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             return
         }
 
+        (env as? AutoService)?.step = "比對 Reward granted ✕"
         val rx = scr.find("reward_granted_x", REWARD_X)
         if (rx.score >= TH_REWARD_X) {
             val x = rx.cx + (rx.w * 0.40f).toInt()   // ✕ 在模板右端約 0.92 處
@@ -134,7 +148,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
 
         if (now - lastDump > 15_000) {
             lastDump = now
-            env.log.line("  未辨識的廣告畫面（$pkg，${sec}s）：元件文字＝${nodes.summary.take(160)}")
+            env.log.line("  未辨識的廣告畫面（$pkg，${sec}s，RewardX=${"%.2f".format(rx.score)}）：元件文字＝${nodes.summary.take(160)}")
             val name = env.log.shot(scr.bmp, "ad_unknown")
             env.log.text("ad_unknown_nodes", "截圖：$name\n套件：$pkg\n\n${nodes.dump}")
         }

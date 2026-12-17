@@ -28,6 +28,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -47,6 +48,11 @@ class AutoService : AccessibilityService(), Env {
     private var current: GameModule? = null
     private lateinit var ad: AdHandler
     private var lastWaitLog = 0L
+
+    // 看門狗：記錄主迴圈目前在做什麼、上次完成一輪的時間；卡太久就重啟迴圈
+    @Volatile var step: String = "閒置"
+    @Volatile private var lastTickAt = 0L
+    private var restarts = 0
 
     // 懸浮視窗
     private var overlay: LinearLayout? = null
@@ -94,7 +100,16 @@ class AutoService : AccessibilityService(), Env {
             }
         }
 
-    override suspend fun tap(x: Int, y: Int): Boolean = withContext(Dispatchers.Main) {
+    override suspend fun tap(x: Int, y: Int): Boolean {
+        val prev = step
+        step = "點擊 ($x,$y)"
+        val r = withTimeoutOrNull(5000) { tapRaw(x, y) }
+        step = prev
+        if (r == null) log.line("⚠ 點擊 ($x,$y) 5 秒沒有回應，略過")
+        return r ?: false
+    }
+
+    private suspend fun tapRaw(x: Int, y: Int): Boolean = withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { cont ->
             val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val g = GestureDescription.Builder()
@@ -129,6 +144,13 @@ class AutoService : AccessibilityService(), Env {
         current = null
         ad.cancel()
         Games.ALL.forEach { it.reset() }
+        restarts = 0
+        launchLoop()
+        updateOverlay("執行中：請切到支援的遊戲")
+    }
+
+    private fun launchLoop() {
+        lastTickAt = SystemClock.uptimeMillis()
         loopJob = scope.launch {
             while (isActive) {
                 val t0 = SystemClock.uptimeMillis()
@@ -138,11 +160,23 @@ class AutoService : AccessibilityService(), Env {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     log.line("⚠ 例外：${e.javaClass.simpleName} ${e.message}")
                 }
+                lastTickAt = SystemClock.uptimeMillis()
+                step = "等待下一輪"
                 val interval = current?.tickMs ?: 2000L
                 delay((interval - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(300))
             }
         }
-        updateOverlay("執行中：請切到支援的遊戲")
+    }
+
+    /** 看門狗：主迴圈 30 秒沒完成一輪 → 記錄卡在哪一步並重啟迴圈 */
+    private fun checkWatchdog() {
+        if (!isRunning) return
+        val stuck = SystemClock.uptimeMillis() - lastTickAt
+        if (stuck < 30_000) return
+        restarts++
+        log.line("⚠ 主迴圈 ${stuck / 1000} 秒沒有動作（卡在：$step），自動重啟迴圈（第 $restarts 次）")
+        loopJob?.cancel()
+        launchLoop()
     }
 
     fun stopLoop(reason: String = "手動停止") {
@@ -161,11 +195,20 @@ class AutoService : AccessibilityService(), Env {
     // ───────────── 主迴圈 ─────────────
 
     private suspend fun tick() {
+        step = "讀取前景 App"
         val pkg = topAppPackage()
-        val bmp = screenshot() ?: run { status("截圖失敗"); return }
+        step = "截圖"
+        val bmp = withTimeoutOrNull(5000) { screenshot() }
+        if (bmp == null) {
+            status("截圖失敗")
+            log.line("⚠ 截圖失敗或 5 秒沒有回應，略過這一輪")
+            return
+        }
         try {
+            step = "影像比對"
             val scr = Matcher.Screen(bmp)
             if (ad.active) {
+                step = "廣告處理"
                 ad.tick(pkg, scr)
                 return
             }
@@ -175,6 +218,7 @@ class AutoService : AccessibilityService(), Env {
                 return
             }
             current = g
+            step = "${g.name} 判斷"
             g.tick(this, scr)
         } finally {
             bmp.recycle()
@@ -235,6 +279,7 @@ class AutoService : AccessibilityService(), Env {
                             if (overlayShown) setOverlayVisible(false)
                         }
                     }
+                    checkWatchdog()
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                 }
