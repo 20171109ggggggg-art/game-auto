@@ -27,6 +27,13 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
 
         private val REWARD_X = Tpl("common/tpl/reward_granted_x", 1159f, floatArrayOf(0.55f, 0.0f, 1.0f, 0.15f))
 
+        /** 右上角深色方框按鈕（» 跳過、✕ 關閉），點中心 */
+        private const val TH_CORNER = 0.85f
+        private val CORNER_TPLS = listOf(
+            "右上 »" to Tpl("common/tpl/skip_dark_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.10f)),
+            "右上 ✕" to Tpl("common/tpl/x_dark_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.10f)),
+        )
+
         private val CLOSE_WORDS = setOf(
             "close", "close ad", "close advertisement", "dismiss", "skip", "skip ad", "skip video", "skip ads",
             "關閉", "关闭", "關閉廣告", "关闭广告", "跳過", "跳过", "跳過廣告", "跳过广告",
@@ -146,9 +153,25 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             return
         }
 
+        (env as? AutoService)?.step = "比對右上角按鈕"
+        var bestCorner = 0f
+        for ((label, t) in CORNER_TPLS) {
+            val h = scr.find(label, t)
+            if (h.score > bestCorner) bestCorner = h.score
+            if (h.score >= TH_CORNER) {
+                env.log.line("  偵測到「$label」（${"%.2f".format(h.score)}），點擊於 (${h.cx},${h.cy})（${sec}s）")
+                env.log.shot(scr.bmp, "ad_click_corner")
+                env.tap(h.cx, h.cy)
+                lastProgress = now
+                stallStep = 0
+                delay(1500)
+                return
+            }
+        }
+
         if (now - lastDump > 15_000) {
             lastDump = now
-            env.log.line("  未辨識的廣告畫面（$pkg，${sec}s，RewardX=${"%.2f".format(rx.score)}）：元件文字＝${nodes.summary.take(160)}")
+            env.log.line("  未辨識的廣告畫面（$pkg，${sec}s，RewardX=${"%.2f".format(rx.score)}，右上角=${"%.2f".format(bestCorner)}）：元件文字＝${nodes.summary.take(160)}")
             val name = env.log.shot(scr.bmp, "ad_unknown")
             env.log.text("ad_unknown_nodes", "截圖：$name\n套件：$pkg\n\n${nodes.dump}")
         }
