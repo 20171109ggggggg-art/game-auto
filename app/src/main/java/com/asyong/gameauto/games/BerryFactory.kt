@@ -21,7 +21,7 @@ object BerryFactory : GameModule() {
     override val id = "berry"
     override val name = "Berry Factory Tycoon"
     override val pkg = "com.mysterytag.berryfactory"
-    override val desc = "倉庫畫面：綠色 ACCEPT 直接接、VIP 看廣告接、完成訂單點 GET、廣告載入失敗自動 TRY AGAIN、寶箱 CLAIM、物流辦公室 ACCEPT、叫醒堆高機；新訂單優先選金幣／鈔票以外的獎勵、看廣告 REWARD X2；等新訂單時到物流辦公室看廣告 SKIP 5 MIN"
+    override val desc = "倉庫畫面：綠色 ACCEPT 直接接、VIP 看廣告接、完成訂單點 GET、廣告載入失敗自動 TRY AGAIN、寶箱 CLAIM、物流辦公室 ACCEPT、叫醒堆高機；新訂單優先選金幣／鈔票以外的獎勵、看廣告 REWARD X2；等新訂單時到物流辦公室看廣告 SKIP 5 MIN、材料齊了點 BUILD；AUTO ORDER 自動維持 ON"
 
     private const val REF = 1159f
     private val WAREHOUSE = Tpl("berry/tpl/warehouse", REF, floatArrayOf(0.40f, 0.07f, 0.85f, 0.15f))
@@ -77,6 +77,16 @@ object BerryFactory : GameModule() {
     private val MAIN_HAMMER = Tpl("berry/tpl/main_hammer", REF, floatArrayOf(0.10f, 0.88f, 0.40f, 1.0f))
     private val MAIN_WAREHOUSE = Tpl("berry/tpl/main_warehouse", REF, floatArrayOf(0.60f, 0.88f, 0.90f, 1.0f))
     private val OFFICE_TITLE = Tpl("berry/tpl/office_title", REF, floatArrayOf(0.15f, 0.09f, 0.85f, 0.18f))
+    private val OFFICE_BUILD = Tpl("berry/tpl/office_build", REF, floatArrayOf(0.15f, 0.60f, 0.85f, 0.73f))
+    private val AUTO_ORDER_OFF = Tpl("berry/tpl/auto_order_off", REF, floatArrayOf(0.65f, 0.47f, 0.92f, 0.56f))
+    private var lastBuildAt = 0L
+    private var lastAutoOnAt = 0L
+    private var nBuild = 0
+    private var nAutoOn = 0
+    private fun isRed(scr: Matcher.Screen, h: com.asyong.gameauto.core.Hit): Boolean {
+        val c = scr.meanRgb(h.cx, h.cy, h.w / 2, h.h / 2)
+        return c[0] > c[1] + 50 && c[0] > c[2] + 50
+    }
     private val SKIP5 = Tpl("berry/tpl/skip5", REF, floatArrayOf(0.15f, 0.60f, 0.55f, 0.73f))
     private const val WH_CLOSE_X = 1066; private const val WH_CLOSE_Y = 308
     private const val OFFICE_CLOSE_X = 1042; private const val OFFICE_CLOSE_Y = 347
@@ -98,6 +108,19 @@ object BerryFactory : GameModule() {
     /** 物流辦公室畫面 */
     private suspend fun handleOffice(env: Env, scr: Matcher.Screen) {
         if (nav == Nav.NONE) { env.status("物流辦公室（不在自動流程中，不動作）"); return }
+        // 建築材料齊了：綠色 BUILD
+        val bd = scr.find("office_build", OFFICE_BUILD)
+        val now = SystemClock.uptimeMillis()
+        if (bd.score >= TH_BUTTON && scr.isGreen(bd) && now - lastBuildAt > 10_000) {
+            lastBuildAt = now
+            nBuild++
+            env.log.line("✔ 物流辦公室：材料齊了，點 BUILD（${f(bd.score)}）於 (${bd.cx},${bd.cy})　累計 $nBuild")
+            env.log.shot(scr.bmp, "office_build")
+            env.tap(bd.cx, bd.cy)
+            env.status("已點 BUILD（$nBuild）")
+            delay(2000)
+            return
+        }
         val sk = scr.find("skip5", SKIP5)
         if (sk.score >= TH_BUTTON && scr.isGreen(sk) && nav != Nav.TO_WAREHOUSE) {
             nSkip++
@@ -162,10 +185,10 @@ object BerryFactory : GameModule() {
     private var lastNotHomeLog = 0L
 
     override fun reset() {
-        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; nPick = 0; lastPickAt = 0; x2Used = false; nX2 = 0; nav = Nav.NONE; lastSkipTrip = 0; nSkip = 0; tryInRow = 0; lastNotHomeLog = 0
+        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; nPick = 0; lastPickAt = 0; x2Used = false; nX2 = 0; nav = Nav.NONE; lastSkipTrip = 0; nSkip = 0; nBuild = 0; nAutoOn = 0; lastBuildAt = 0; lastAutoOnAt = 0; tryInRow = 0; lastNotHomeLog = 0
     }
 
-    override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim、物流辦公室 ACCEPT $nLogi、叫醒堆高機 $nWake、選非金錢獎勵 $nPick、REWARD X2 $nX2、辦公室加速 $nSkip"
+    override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim、物流辦公室 ACCEPT $nLogi、叫醒堆高機 $nWake、選非金錢獎勵 $nPick、REWARD X2 $nX2、辦公室加速 $nSkip、BUILD $nBuild、AUTO ORDER 改 ON $nAutoOn"
 
     private fun f(x: Float) = "%.2f".format(x)
 
@@ -221,6 +244,19 @@ object BerryFactory : GameModule() {
             env.tap(ta.cx, ta.cy)
             adTrigger = null
             env.startAd("TRY AGAIN 後等待廣告")
+            return
+        }
+
+        // AUTO ORDER 是 OFF（紅色）→ 點一下改成 ON
+        val ao = scr.find("auto_order_off", AUTO_ORDER_OFF)
+        if (ao.score >= TH_BUTTON && isRed(scr, ao) && SystemClock.uptimeMillis() - lastAutoOnAt > 10_000) {
+            lastAutoOnAt = SystemClock.uptimeMillis()
+            nAutoOn++
+            env.log.line("✔ AUTO ORDER 是 OFF，點一下改成 ON（${f(ao.score)}）於 (${ao.cx},${ao.cy})　累計 $nAutoOn")
+            env.log.shot(scr.bmp, "auto_order_off")
+            env.tap(ao.cx, ao.cy)
+            env.status("AUTO ORDER 改成 ON")
+            delay(1500)
             return
         }
 
