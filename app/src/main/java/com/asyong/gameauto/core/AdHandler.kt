@@ -36,6 +36,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             Triple("右上白色圓形 ▷|", Tpl("common/tpl/skip_circle_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
             Triple("右上細線 ✕", Tpl("common/tpl/x_thin_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.80f),
             Triple("右上 ›", Tpl("common/tpl/chevron_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
+            Triple("右上 »（細）", Tpl("common/tpl/dbl_chevron_tr", 1220f, floatArrayOf(0.60f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
             Triple("左上 ✕", Tpl("common/tpl/x_coin_tl", 1220f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), TH_CORNER),
         )
 

@@ -176,6 +176,11 @@ object BerryFactory : GameModule() {
     private var adTrigger: AdTrigger? = null
     private var adRetry = 0
     private const val AD_RETRY_MAX = 3
+    /** 點了廣告按鈕後，等多久沒出現廣告才重點（太快重點會排進第二則廣告） */
+    private const val AD_RETRY_GRACE_MS = 20_000L
+    /** 遊戲在前景但畫面認不出來（不是倉庫／辦公室／主畫面…）連續幾輪，就當成廣告交給廣告處理 */
+    private const val UNKNOWN_AS_AD_TICKS = 2
+    private var unknownTicks = 0
     private fun arm(name: String, tpl: Tpl, blue: Boolean) { adTrigger = AdTrigger(name, tpl, blue); adRetry = 0 }
 
     private var nAccept = 0
@@ -202,7 +207,8 @@ object BerryFactory : GameModule() {
         scr.find("office_title", OFFICE_TITLE).score >= TH_BUTTON ||
         scr.find("main_hammer", MAIN_HAMMER).score >= TH_BUTTON ||
         scr.find("welcome_x", WELCOME_X).score >= TH_BUTTON ||
-        scr.find("loading", LOADING).score >= 0.80f
+        scr.find("loading", LOADING).score >= 0.80f ||
+        scr.find("claim", CLAIM).let { it.score >= TH_BUTTON && scr.isGreen(it) }
 
     override suspend fun tick(env: Env, scr: Matcher.Screen) {
         val wh = scr.find("warehouse", WAREHOUSE)
@@ -230,6 +236,23 @@ object BerryFactory : GameModule() {
                 return
             }
             val now = SystemClock.uptimeMillis()
+            val off0 = scr.find("office_title", OFFICE_TITLE).score >= TH_BUTTON
+            val ham0 = scr.find("main_hammer", MAIN_HAMMER).score >= TH_BUTTON
+            if (!off0 && !ham0) {
+                // 不是任何認得的遊戲畫面 → 多半是廣告還沒結束（例如連續兩則廣告），交給廣告處理
+                unknownTicks++
+                if (unknownTicks >= UNKNOWN_AS_AD_TICKS) {
+                    unknownTicks = 0
+                    adTrigger = null
+                    env.log.line("  遊戲畫面認不出來（WAREHOUSE=${f(wh.score)}），當作廣告處理")
+                    env.log.shot(scr.bmp, "unknown_as_ad")
+                    env.startAd("不明畫面（可能是廣告）")
+                    return
+                }
+                env.status("確認畫面中…")
+                return
+            }
+            unknownTicks = 0
             if (nav != Nav.NONE && now - navAt > NAV_TIMEOUT_MS) {
                 env.log.line("⚠ 物流辦公室流程 ${NAV_TIMEOUT_MS / 1000} 秒沒完成，放棄這趟")
                 env.log.shot(scr.bmp, "nav_timeout")
@@ -248,6 +271,7 @@ object BerryFactory : GameModule() {
             return
         }
 
+        unknownTicks = 0
         if (nav != Nav.NONE) {
             if (nav == Nav.TO_WAREHOUSE) env.log.line("  已回到倉庫")
             nav = Nav.NONE
@@ -391,7 +415,8 @@ object BerryFactory : GameModule() {
             env.tap(ta.cx, ta.cy)
             return AdHome.CONTINUE
         }
-        if (sinceAdStartMs < AD_START_GRACE_MS) {
+        val grace = if (!adSeen && adTrigger != null) AD_RETRY_GRACE_MS else AD_START_GRACE_MS
+        if (sinceAdStartMs < grace) {
             env.status("等待廣告開始…")
             return AdHome.WAIT
         }
