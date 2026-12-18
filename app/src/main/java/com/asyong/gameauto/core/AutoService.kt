@@ -272,7 +272,11 @@ class AutoService : AccessibilityService(), Env {
                         if (!lastWasGame) manualHidden = false      // 重新進入遊戲 → 取消手動隱藏
                         lastWasGame = true
                         if (!manualHidden && !overlayShown) setOverlayVisible(true)
-                    } else if (pkg != null && pkg != packageName && !ad.active) {
+                    } else if (pkg == packageName) {
+                        // 在「遊戲自動」主畫面：算離開遊戲，回到遊戲時浮球會重新出現（不停止、不影響廣告處理）
+                        nonGameCount = 0
+                        lastWasGame = false
+                    } else if (pkg != null && !ad.active) {
                         nonGameCount++
                         if (nonGameCount >= 2) {
                             lastWasGame = false

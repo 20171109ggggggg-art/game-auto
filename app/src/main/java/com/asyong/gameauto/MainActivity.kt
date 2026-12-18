@@ -99,7 +99,10 @@ class MainActivity : Activity() {
         for (g in Games.ALL) {
             root.addView(Button(this).apply {
                 text = "開啟 ${g.name}"
-                setOnClickListener { packageManager.getLaunchIntentForPackage(g.pkg)?.let { startActivity(it) } }
+                setOnClickListener {
+                    AutoService.instance?.unhideOverlay()
+                    packageManager.getLaunchIntentForPackage(g.pkg)?.let { startActivity(it) }
+                }
             })
             root.addView(TextView(this).apply {
                 text = g.desc
