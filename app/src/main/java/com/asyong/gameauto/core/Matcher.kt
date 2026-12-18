@@ -166,7 +166,8 @@ object Matcher {
         val tz = FloatArray(n)
         var tVar = 0f
         for (i in 0 until n) { tz[i] = t.px[i] - tMean; tVar += tz[i] * tz[i] }
-        if (tVar <= 1e-3f) return Triple(0f, x0, y0)
+        // 模板本身太平（幾乎單色）無法比對
+        if (tVar <= n * 4f) return Triple(0f, x0, y0)
 
         val rw = x1 - x0
         val rh = y1 - y0
@@ -192,14 +193,16 @@ object Matcher {
                 val s = sum[d] - sum[b] - sum[c] + sum[a]
                 val q = sq[d] - sq[b] - sq[c] + sq[a]
                 val iVar = q - s * s / n
-                if (iVar <= 1e-3) continue
-                var num = 0f
+                // 畫面這一塊幾乎單色（例如草地、純色背景）：標準差 < 2 灰階就跳過，
+                // 否則極小的變異數會把捨入誤差放大成假的高分（曾出現 3.83）
+                if (iVar <= n * 4.0) continue
+                var num = 0.0
                 var ti = 0
                 for (ty in 0 until t.h) {
                     val row = (y0 + y + ty) * img.w + x0 + x
-                    for (tx in 0 until t.w) num += tz[ti++] * img.px[row + tx]
+                    for (tx in 0 until t.w) num += (tz[ti++] * img.px[row + tx]).toDouble()
                 }
-                val score = (num / sqrt(tVar.toDouble() * iVar)).toFloat()
+                val score = (num / sqrt(tVar.toDouble() * iVar)).toFloat().coerceIn(-1f, 1f)
                 if (score > best) { best = score; bx = x0 + x; by = y0 + y }
             }
         }
