@@ -72,6 +72,9 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     /** 進入廣告模式後是否真的看到過非遊戲畫面（確認廣告有出現） */
     private var adSeen = false
     private var leftGameTicks = 0
+    /** 最後一次看到倒數文字的時間；左上角 ✕ 很容易是倒數膠囊裡的 ✕，要很確定倒數結束才點 */
+    private var lastCountdownAt = 0L
+    private var adSeenAt = 0L
     // 倒數文字停住偵測：同一段倒數文字超過 STALE_MS 沒變，視為倒數已結束（有些廣告會殘留「1s」）
     private var waitTextSeen: String? = null
     private var waitTextSince = 0L
@@ -91,6 +94,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         waitTextSeen = null
         adSeen = false
         leftGameTicks = 0
+        lastCountdownAt = 0
         env.log.line("▶ 進入廣告處理：$reason")
         env.status("廣告處理中…")
     }
@@ -138,6 +142,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
 
         if (!adSeen) {
             adSeen = true
+            adSeenAt = now
             env.log.line("  廣告已出現（${sec}s，$pkg）")
         }
 
@@ -152,13 +157,25 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         (env as? AutoService)?.step = "讀取廣告元件"
         val nodes = scanNodes()
         (env as? AutoService)?.step = "廣告判斷"
+        // 「Close Ad? You will lose your reward」→ 一律按 RESUME 繼續看（不放棄獎勵）
+        nodes.resume?.let { r ->
+            env.log.line("  出現「Close Ad? 會失去獎勵」對話框，點 RESUME 繼續看（${sec}s）")
+            env.log.shot(scr.bmp, "ad_resume")
+            env.tap(r.centerX(), r.centerY())
+            waitTextSeen = null
+            lastProgress = now
+            delay(1500)
+            return
+        }
+        if (nodes.waitText != null) lastCountdownAt = now
         var waitText = nodes.waitText
         if (waitText != null) {
             if (waitText != waitTextSeen) {
                 waitTextSeen = waitText
                 waitTextSince = now
                 staleLogged = false
-            } else if (now - waitTextSince > STALE_MS) {
+            } else if (now - waitTextSince > STALE_MS && !waitText.lowercase().contains("reward in")) {
+                // 「Reward in N seconds」只有在廣告被暫停時才會停住，不算倒數結束
                 if (!staleLogged) {
                     staleLogged = true
                     env.log.line("  倒數文字「$waitText」停住超過 ${STALE_MS / 1000} 秒，視為倒數已結束（${sec}s）")
@@ -212,6 +229,12 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         for ((label, t, th) in CORNER_TPLS) {
             val h = scr.find(label, t)
             if (h.score > bestCorner) bestCorner = h.score
+            if (h.score >= th && label.startsWith("左上")) {
+                // 左上 ✕ 可能是「✕ Reward in N seconds」倒數膠囊：廣告出現 45 秒內、或 15 秒內看過倒數文字，就不點
+                val sinceSeen = now - adSeenAt
+                val sinceCountdown = now - lastCountdownAt
+                if (sinceSeen < 45_000 || (lastCountdownAt > 0 && sinceCountdown < 15_000)) continue
+            }
             if (h.score >= th) {
                 env.log.line("  偵測到「$label」（${"%.2f".format(h.score)}），點擊於 (${h.cx},${h.cy})（${sec}s）")
                 env.log.shot(scr.bmp, "ad_click_corner")
@@ -269,13 +292,19 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         }
     }
 
-    private class NodeScan(val waitText: String?, val closeHit: Pair<String, Rect>?, val summary: String, val dump: String)
+    private class NodeScan(
+        val waitText: String?, val closeHit: Pair<String, Rect>?, val summary: String, val dump: String,
+        /** 「Close Ad? You will lose your reward」對話框的 RESUME 鈕 */
+        val resume: Rect?,
+    )
 
     private fun scanNodes(): NodeScan {
         var waitText: String? = null
         var close: Pair<String, Rect>? = null
         var granted: Rect? = null
         var idClose: Pair<String, Rect>? = null
+        var loseDialog = false
+        var resumeRect: Rect? = null
         val texts = ArrayList<String>()
         val dump = StringBuilder()
         val wins: List<AccessibilityWindowInfo> = try { svc.windows } catch (e: Exception) { emptyList() }
@@ -309,7 +338,9 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                         val low = s.lowercase()
                         if (waitText == null && !low.contains("granted") && WAIT_RE.containsMatchIn(low)) waitText = s
                         if (low.contains("reward granted") || low.contains("獎勵已發放")) granted = Rect(r)
-                        if (close == null && (low in CLOSE_WORDS || low.startsWith("close ") || low.endsWith(" close")
+                        if (low.contains("lose your reward") || low == "close ad?" || low.contains("失去獎勵")) loseDialog = true
+                        if (resumeRect == null && (low == "resume" || low == "繼續" || low == "继续" || low == "繼續觀看" || low == "continue watching")) resumeRect = Rect(r)
+                        if (close == null && !low.endsWith("?") && !low.endsWith("？") && (low in CLOSE_WORDS || low.startsWith("close ") || low.endsWith(" close")
                                     || low.startsWith("skip ad") || low.startsWith("skip "))) {
                             close = s to Rect(r)
                         }
@@ -329,6 +360,6 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         if (close == null && gr != null) {
             close = "Reward granted ✕" to Rect(gr.right + gr.height() / 2, gr.top, gr.right + gr.height() * 2, gr.bottom)
         }
-        return NodeScan(waitText, close, texts.joinToString(" | "), dump.toString())
+        return NodeScan(waitText, close, texts.joinToString(" | "), dump.toString(), if (loseDialog) resumeRect else null)
     }
 }
