@@ -293,6 +293,14 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         }
     }
 
+    /** Material Design「close」圖示（14 或 24 尺寸）的路徑特徵 */
+    private fun isCloseSvg(text: String): Boolean = try {
+        val b64 = text.substringAfter("svg+xml;base64,").trim()
+        val svg = String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+        (svg.contains("12.59") && svg.contains("5.59") && svg.contains("1.41")) ||
+            (svg.contains("17.59") && svg.contains("10.59") && svg.contains("6.41"))
+    } catch (e: Exception) { false }
+
     private class NodeScan(
         val waitText: String?, val closeHit: Pair<String, Rect>?, val summary: String, val dump: String,
         /** 「Close Ad? You will lose your reward」對話框的 RESUME 鈕 */
@@ -304,6 +312,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         var close: Pair<String, Rect>? = null
         var granted: Rect? = null
         var idClose: Pair<String, Rect>? = null
+        var svgClose: Pair<String, Rect>? = null
         var loseDialog = false
         var resumeRect: Rect? = null
         val texts = ArrayList<String>()
@@ -346,6 +355,11 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                             close = s to Rect(r)
                         }
                     }
+                    // 文字其實是 SVG 圖示的按鈕（例：IAInterstitial 結束畫面右上 ✕）→ 解碼看是不是「關閉」圖示
+                    if (svgClose == null && node.isClickable && text.contains("svg+xml;base64,")
+                        && r.width() in 20..400 && r.height() in 20..400 && isCloseSvg(text)) {
+                        svgClose = "SVG ✕" to Rect(r)
+                    }
                     // 沒有文字、只有 id 的關閉鈕（例：ia_clickable_close_button、android-store-view-close）
                     val vid = node.viewIdResourceName?.lowercase().orEmpty()
                     if (idClose == null && vid.contains("close") && !vid.contains("enclose")
@@ -356,6 +370,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                 for (i in node.childCount - 1 downTo 0) node.getChild(i)?.let { stack.add(it to depth + 1) }
             }
         }
+        if (close == null && svgClose != null) close = svgClose
         if (close == null && idClose != null) close = idClose
         val gr = granted
         if (close == null && gr != null) {
