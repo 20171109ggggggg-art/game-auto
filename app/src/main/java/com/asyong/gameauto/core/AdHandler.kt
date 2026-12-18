@@ -30,10 +30,13 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         /** 右上角深色方框按鈕（» 跳過、✕ 關閉），點中心 */
         private const val TH_CORNER = 0.85f
         private val CORNER_TPLS = listOf(
-            "右上 »" to Tpl("common/tpl/skip_dark_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.10f)),
-            "右上 ✕" to Tpl("common/tpl/x_dark_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.10f)),
-            "右上圓形 ✕" to Tpl("common/tpl/x_circle_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)),
-            "右上白色圓形 ▷|" to Tpl("common/tpl/skip_circle_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)),
+            Triple("右上 »", Tpl("common/tpl/skip_dark_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.10f)), TH_CORNER),
+            Triple("右上 ✕", Tpl("common/tpl/x_dark_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.10f)), TH_CORNER),
+            Triple("右上圓形 ✕", Tpl("common/tpl/x_circle_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
+            Triple("右上白色圓形 ▷|", Tpl("common/tpl/skip_circle_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
+            Triple("右上細線 ✕", Tpl("common/tpl/x_thin_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.80f),
+            Triple("右上 ›", Tpl("common/tpl/chevron_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
+            Triple("左上 ✕", Tpl("common/tpl/x_coin_tl", 1220f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), TH_CORNER),
         )
 
         private val CLOSE_WORDS = setOf(
@@ -47,8 +50,12 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         )
         private val EXTERNAL_PKGS = setOf(
             "com.android.vending", "com.android.chrome", "com.google.android.googlequicksearchbox",
-            "org.chromium.chrome", "com.mi.globalbrowser", "com.android.browser", "com.xiaomi.mipicks"
+            "org.chromium.chrome", "com.mi.globalbrowser", "com.android.browser", "com.xiaomi.mipicks",
+            // 廣告點到連結時跳出的「請選擇要使用的應用程式」
+            "com.miui.securitycore", "android", "com.android.intentresolver", "com.google.android.intentresolver"
         )
+        /** 離開遊戲（到其他一般 App）連續幾輪就結束廣告處理，不在別的 App 裡點東西 */
+        private const val LEFT_GAME_TICKS = 3
     }
 
     var active = false
@@ -63,6 +70,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     private var wasCounting = false
     /** 進入廣告模式後是否真的看到過非遊戲畫面（確認廣告有出現） */
     private var adSeen = false
+    private var leftGameTicks = 0
     // 倒數文字停住偵測：同一段倒數文字超過 STALE_MS 沒變，視為倒數已結束（有些廣告會殘留「1s」）
     private var waitTextSeen: String? = null
     private var waitTextSince = 0L
@@ -81,6 +89,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         wasCounting = false
         waitTextSeen = null
         adSeen = false
+        leftGameTicks = 0
         env.log.line("▶ 進入廣告處理：$reason")
         env.status("廣告處理中…")
     }
@@ -114,6 +123,17 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             }
             return
         }
+
+        // 前景是其他一般 App（不是遊戲、不是商店／瀏覽器／選擇 App 視窗）→ 使用者自己切走了，不要在別的 App 裡點
+        if (pkg == null) return
+        if (pkg != g.pkg && pkg !in EXTERNAL_PKGS) {
+            leftGameTicks++
+            if (leftGameTicks == 1) env.log.line("  前景是其他 App（$pkg），暫停廣告處理，不在其他 App 點擊")
+            env.status("前景是其他 App，暫停廣告處理")
+            if (leftGameTicks >= LEFT_GAME_TICKS) finish("■ 離開遊戲到其他 App（$pkg），結束廣告處理（${sec}s）")
+            return
+        }
+        leftGameTicks = 0
 
         if (!adSeen) {
             adSeen = true
@@ -188,10 +208,10 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
 
         (env as? AutoService)?.step = "比對右上角按鈕"
         var bestCorner = 0f
-        for ((label, t) in CORNER_TPLS) {
+        for ((label, t, th) in CORNER_TPLS) {
             val h = scr.find(label, t)
             if (h.score > bestCorner) bestCorner = h.score
-            if (h.score >= TH_CORNER) {
+            if (h.score >= th) {
                 env.log.line("  偵測到「$label」（${"%.2f".format(h.score)}），點擊於 (${h.cx},${h.cy})（${sec}s）")
                 env.log.shot(scr.bmp, "ad_click_corner")
                 env.tap(h.cx, h.cy)
@@ -254,6 +274,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         var waitText: String? = null
         var close: Pair<String, Rect>? = null
         var granted: Rect? = null
+        var idClose: Pair<String, Rect>? = null
         val texts = ArrayList<String>()
         val dump = StringBuilder()
         val wins: List<AccessibilityWindowInfo> = try { svc.windows } catch (e: Exception) { emptyList() }
@@ -288,14 +309,21 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                         if (waitText == null && !low.contains("granted") && WAIT_RE.containsMatchIn(low)) waitText = s
                         if (low.contains("reward granted") || low.contains("獎勵已發放")) granted = Rect(r)
                         if (close == null && (low in CLOSE_WORDS || low.startsWith("close ") || low.endsWith(" close")
-                                    || low.startsWith("skip ad"))) {
+                                    || low.startsWith("skip ad") || low.startsWith("skip "))) {
                             close = s to Rect(r)
                         }
+                    }
+                    // 沒有文字、只有 id 的關閉鈕（例：ia_clickable_close_button、android-store-view-close）
+                    val vid = node.viewIdResourceName?.lowercase().orEmpty()
+                    if (idClose == null && vid.contains("close") && !vid.contains("enclose")
+                        && r.width() in 20..500 && r.height() in 20..500) {
+                        idClose = "id:${vid.substringAfterLast('/')}" to Rect(r)
                     }
                 }
                 for (i in node.childCount - 1 downTo 0) node.getChild(i)?.let { stack.add(it to depth + 1) }
             }
         }
+        if (close == null && idClose != null) close = idClose
         val gr = granted
         if (close == null && gr != null) {
             close = "Reward granted ✕" to Rect(gr.right + gr.height() / 2, gr.top, gr.right + gr.height() * 2, gr.bottom)

@@ -158,6 +158,10 @@ object BerryFactory : GameModule() {
         delay(2000)
     }
 
+    // 遊戲重開後的畫面：WELCOME BACK 對話框（點 ✕）、Loading（等）
+    private val WELCOME_X = Tpl("berry/tpl/welcome_x", 1220f, floatArrayOf(0.75f, 0.20f, 1.0f, 0.35f))
+    private val LOADING = Tpl("berry/tpl/loading", 1220f, floatArrayOf(0.30f, 0.80f, 0.70f, 0.90f))
+
     private val CLAIM = Tpl("berry/tpl/claim", REF, floatArrayOf(0.20f, 0.72f, 0.80f, 0.92f))
     private val TRY_AGAIN = Tpl("berry/tpl/try_again", REF, floatArrayOf(0.20f, 0.50f, 0.80f, 0.68f))
 
@@ -196,7 +200,9 @@ object BerryFactory : GameModule() {
     override fun isHome(scr: Matcher.Screen) =
         scr.find("warehouse", WAREHOUSE).score >= TH_HOME ||
         scr.find("office_title", OFFICE_TITLE).score >= TH_BUTTON ||
-        scr.find("main_hammer", MAIN_HAMMER).score >= TH_BUTTON
+        scr.find("main_hammer", MAIN_HAMMER).score >= TH_BUTTON ||
+        scr.find("welcome_x", WELCOME_X).score >= TH_BUTTON ||
+        scr.find("loading", LOADING).score >= 0.80f
 
     override suspend fun tick(env: Env, scr: Matcher.Screen) {
         val wh = scr.find("warehouse", WAREHOUSE)
@@ -209,6 +215,18 @@ object BerryFactory : GameModule() {
                 env.tap(cl.cx, cl.cy)
                 env.status("已領取寶箱（$nClaim）")
                 delay(1500)
+                return
+            }
+            val wx = scr.find("welcome_x", WELCOME_X)
+            if (wx.score >= TH_BUTTON) {
+                env.log.line("✔ 遊戲重開：WELCOME BACK，點 ✕ 關閉（${f(wx.score)}）於 (${wx.cx},${wx.cy})")
+                env.tap(wx.cx, wx.cy)
+                env.status("關閉 WELCOME BACK")
+                delay(1500)
+                return
+            }
+            if (scr.find("loading", LOADING).score >= 0.80f) {
+                env.status("遊戲載入中…")
                 return
             }
             val now = SystemClock.uptimeMillis()
