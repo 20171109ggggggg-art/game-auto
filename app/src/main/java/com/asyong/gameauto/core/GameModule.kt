@@ -49,8 +49,12 @@ abstract class GameModule {
     /** 遊戲在前景、且不在廣告模式時，每輪呼叫一次 */
     abstract suspend fun tick(env: Env, scr: Matcher.Screen)
 
-    /** 廣告模式中偵測到遊戲畫面時呼叫；sinceAdStartMs = 進入廣告模式（或上次 CONTINUE）經過的毫秒 */
-    open suspend fun onHomeDuringAd(env: Env, scr: Matcher.Screen, sinceAdStartMs: Long): AdHome = AdHome.DONE
+    /**
+     * 廣告模式中偵測到遊戲畫面時呼叫。
+     * sinceAdStartMs = 進入廣告模式（或上次 CONTINUE）經過的毫秒；
+     * adSeen = 這段期間是否真的離開過遊戲畫面（＝廣告有出現）。
+     */
+    open suspend fun onHomeDuringAd(env: Env, scr: Matcher.Screen, sinceAdStartMs: Long, adSeen: Boolean): AdHome = AdHome.DONE
 
     /** 每次開始時重設統計 */
     open fun reset() {}

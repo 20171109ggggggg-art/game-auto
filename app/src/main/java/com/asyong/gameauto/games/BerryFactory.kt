@@ -105,6 +105,7 @@ object BerryFactory : GameModule() {
             env.log.shot(scr.bmp, "office_skip")
             env.tap(sk.cx, sk.cy)
             setNav(Nav.TO_WAREHOUSE)          // 廣告看完回到這裡就關掉回倉庫
+            arm("SKIP 5 MIN", SKIP5, blue = false)
             env.startAd("物流辦公室 SKIP 5 MIN")
             return
         }
@@ -142,6 +143,13 @@ object BerryFactory : GameModule() {
     private const val TH_TRY = 0.80f
     private const val AD_START_GRACE_MS = 10_000L
     private const val TRY_AGAIN_MAX = 6
+
+    // 廣告確認：點了會跳廣告的按鈕後，若回到遊戲畫面卻從沒看到廣告，按鈕還在就重點（最多 3 次）
+    private class AdTrigger(val name: String, val tpl: Tpl, val blue: Boolean)
+    private var adTrigger: AdTrigger? = null
+    private var adRetry = 0
+    private const val AD_RETRY_MAX = 3
+    private fun arm(name: String, tpl: Tpl, blue: Boolean) { adTrigger = AdTrigger(name, tpl, blue); adRetry = 0 }
 
     private var nAccept = 0
     private var nVip = 0
@@ -211,6 +219,7 @@ object BerryFactory : GameModule() {
             tryInRow = 0
             env.log.line("  影片沒載入（OOOPS），點 TRY AGAIN（${f(ta.score)}）")
             env.tap(ta.cx, ta.cy)
+            adTrigger = null
             env.startAd("TRY AGAIN 後等待廣告")
             return
         }
@@ -267,6 +276,7 @@ object BerryFactory : GameModule() {
                 env.log.line("▶ 點「REWARD X2」看廣告（${f(x2.score)}）於 (${x2.cx},${x2.cy})　累計 $nX2")
                 env.log.shot(scr.bmp, "reward_x2")
                 env.tap(x2.cx, x2.cy)
+                arm("REWARD X2", REWARD_X2, blue = true)
                 env.startAd("REWARD X2")
                 return
             }
@@ -281,6 +291,7 @@ object BerryFactory : GameModule() {
             env.log.line("▶ VIP 訂單，點「▶ ACCEPT」看廣告（${f(vip.score)}）於 (${vip.cx},${vip.cy})　累計 $nVip")
             env.log.shot(scr.bmp, "vip_order")
             env.tap(vip.cx, vip.cy)
+            arm("VIP ▶ ACCEPT", ACCEPT_AD, blue = true)
             env.startAd("VIP 訂單")
             return
         }
@@ -311,7 +322,7 @@ object BerryFactory : GameModule() {
         env.status("倉庫：等待新訂單…（接 $nAccept／VIP $nVip／GET $nGet）")
     }
 
-    override suspend fun onHomeDuringAd(env: Env, scr: Matcher.Screen, sinceAdStartMs: Long): AdHome {
+    override suspend fun onHomeDuringAd(env: Env, scr: Matcher.Screen, sinceAdStartMs: Long, adSeen: Boolean): AdHome {
         val ta = scr.find("try_again", TRY_AGAIN)
         if (ta.score >= TH_TRY) {
             tryInRow++
@@ -330,6 +341,27 @@ object BerryFactory : GameModule() {
             env.status("等待廣告開始…")
             return AdHome.WAIT
         }
+        val t = adTrigger
+        if (!adSeen && t != null) {
+            val h = scr.find(t.name, t.tpl)
+            val colorOk = if (t.blue) scr.isBlue(h) else scr.isGreen(h)
+            if (h.score >= TH_BUTTON && colorOk) {
+                if (adRetry < AD_RETRY_MAX) {
+                    adRetry++
+                    env.log.line("⚠ 點了「${t.name}」${sinceAdStartMs / 1000} 秒廣告都沒出來，按鈕還在，再點一次（第 $adRetry 次）")
+                    env.log.shot(scr.bmp, "ad_not_shown")
+                    env.tap(h.cx, h.cy)
+                    env.status("廣告沒出來，重點「${t.name}」（$adRetry/$AD_RETRY_MAX）")
+                    return AdHome.CONTINUE
+                }
+                env.log.line("✖ 「${t.name}」連續 $AD_RETRY_MAX 次廣告都沒出來，先跳過")
+                adTrigger = null
+                tryInRow = 0
+                return AdHome.GIVE_UP
+            }
+            env.log.line("  沒看到廣告畫面，但「${t.name}」按鈕已消失，視為完成")
+        }
+        adTrigger = null
         tryInRow = 0
         return AdHome.DONE
     }

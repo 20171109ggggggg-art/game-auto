@@ -60,6 +60,8 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     private var stallAt = 0L
     private var lastDump = 0L
     private var wasCounting = false
+    /** 進入廣告模式後是否真的看到過非遊戲畫面（確認廣告有出現） */
+    private var adSeen = false
     // 倒數文字停住偵測：同一段倒數文字超過 STALE_MS 沒變，視為倒數已結束（有些廣告會殘留「1s」）
     private var waitTextSeen: String? = null
     private var waitTextSince = 0L
@@ -77,6 +79,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         lastDump = 0
         wasCounting = false
         waitTextSeen = null
+        adSeen = false
         env.log.line("▶ 進入廣告處理：$reason")
         env.status("廣告處理中…")
     }
@@ -98,16 +101,22 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
 
         // 回到遊戲畫面
         if (pkg == g.pkg && g.isHome(scr)) {
-            when (g.onHomeDuringAd(env, scr, now - segAt)) {
+            when (g.onHomeDuringAd(env, scr, now - segAt, adSeen)) {
                 AdHome.CONTINUE -> {
                     val t = SystemClock.uptimeMillis()
                     segAt = t; lastProgress = t
+                    adSeen = false
                 }
                 AdHome.WAIT -> {}
                 AdHome.GIVE_UP -> finish("✖ 放棄這次廣告（${sec}s）")
                 AdHome.DONE -> finish("■ 廣告結束，回到遊戲（${sec}s）")
             }
             return
+        }
+
+        if (!adSeen) {
+            adSeen = true
+            env.log.line("  廣告已出現（${sec}s，$pkg）")
         }
 
         // 跳到商店／瀏覽器 → 返回
