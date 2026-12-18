@@ -12,6 +12,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.asyong.gameauto.core.AutoService
+import com.asyong.gameauto.core.Uploader
+import android.widget.EditText
 import com.asyong.gameauto.games.Games
 
 class MainActivity : Activity() {
@@ -52,6 +54,41 @@ class MainActivity : Activity() {
             }
         }
         root.addView(startBtn)
+
+        // 記錄自動傳到電腦（Tailscale）
+        Uploader.init(this)
+        root.addView(TextView(this).apply {
+            text = "記錄自動傳到電腦（Tailscale）"
+            textSize = 17f
+            setTextColor(Color.BLACK)
+            setPadding(0, pad, 0, pad / 2)
+        })
+        val hostEt = EditText(this).apply {
+            setText(Uploader.host())
+            hint = "電腦 Tailscale IP:埠，例 ${Uploader.DEFAULT_HOST}（留空＝不上傳）"
+            textSize = 14f
+            setSingleLine()
+        }
+        root.addView(hostEt)
+        val upStatus = TextView(this).apply { textSize = 13f }
+        root.addView(Button(this).apply {
+            text = "儲存並測試連線"
+            setOnClickListener {
+                val h = hostEt.text.toString()
+                Uploader.setHost(h)
+                if (h.isBlank()) { upStatus.text = "已關閉上傳"; return@setOnClickListener }
+                upStatus.text = "測試中…"
+                Thread {
+                    val r = Uploader.ping(h)
+                    upStatus.post { upStatus.text = r }
+                }.start()
+            }
+        })
+        root.addView(upStatus)
+        root.addView(TextView(this).apply {
+            textSize = 12f
+            text = "電腦要先執行 log_receiver.py；記錄會存到電腦的 ad_closer\\ad_closer\\GameAuto\\GameAuto\\"
+        })
 
         root.addView(TextView(this).apply {
             text = "支援的遊戲"
@@ -115,6 +152,10 @@ class MainActivity : Activity() {
             else -> "狀態：⏸ 服務已啟用，尚未開始"
         }
         startBtn.isEnabled = svc != null
+        if (Uploader.host().isNotEmpty()) {
+            statusTv.append("\n上傳到電腦：成功 ${Uploader.okCount}、失敗 ${Uploader.failCount}" +
+                if (Uploader.lastError.isNotEmpty()) "（${Uploader.lastError}）" else "")
+        }
     }
 
     private fun isServiceEnabled(): Boolean {

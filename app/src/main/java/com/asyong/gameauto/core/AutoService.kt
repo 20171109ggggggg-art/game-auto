@@ -72,6 +72,7 @@ class AutoService : AccessibilityService(), Env {
         super.onServiceConnected()
         instance = this
         Matcher.init(this)
+        Uploader.init(this)
         ad = AdHandler(this, this)
         showOverlay()
         setOverlayVisible(false)
