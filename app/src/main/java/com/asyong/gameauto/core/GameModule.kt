@@ -11,6 +11,8 @@ interface Env {
     fun startAd(reason: String)
     /** 返回鍵 */
     fun back()
+    /** 目前畫面的元件是否只有遊戲本身（Game view），沒有任何廣告元件 */
+    fun isGameViewOnly(): Boolean
 }
 
 /** 廣告模式中回到遊戲主畫面時，模組的判斷結果 */

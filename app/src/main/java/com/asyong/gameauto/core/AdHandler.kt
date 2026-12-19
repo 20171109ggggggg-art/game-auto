@@ -76,6 +76,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     /** 進入廣告模式後是否真的看到過非遊戲畫面（確認廣告有出現） */
     private var adSeen = false
     private var leftGameTicks = 0
+    private var gameViewTicks = 0
     /** 最後一次看到倒數文字的時間；左上角 ✕ 很容易是倒數膠囊裡的 ✕，要很確定倒數結束才點 */
     private var lastCountdownAt = 0L
     private var adSeenAt = 0L
@@ -135,6 +136,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         waitTextSeen = null
         adSeen = false
         leftGameTicks = 0
+        gameViewTicks = 0
         lastCountdownAt = 0
         coolUntil.clear(); tapRound.clear(); everTapped.clear()
         lastTapKey = ""; sameTapCount = 0
@@ -201,6 +203,16 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         (env as? AutoService)?.step = "讀取廣告元件"
         val nodes = scanNodes()
         (env as? AutoService)?.step = "廣告判斷"
+        // 元件只有「Game view」＝遊戲自己的畫面（例如被浮球擋住沒認出來的辦公室），不是廣告：
+        // 連續 2 輪就結束廣告處理，而且絕不在遊戲畫面上點角落
+        if (pkg == g.pkg && isOnlyGameView(nodes.summary)) {
+            gameViewTicks++
+            if (gameViewTicks >= 2) {
+                finish("■ 畫面是遊戲本身（只有 Game view），不是廣告，結束廣告處理（${sec}s）")
+            } else env.status("確認是不是廣告…")
+            return
+        }
+        gameViewTicks = 0
         // 「Close Ad? You will lose your reward」→ 一律按 RESUME 繼續看（不放棄獎勵）
         nodes.resume?.let { r ->
             env.log.line("  出現「Close Ad? 會失去獎勵」對話框，點 RESUME 繼續看（${sec}s）")
@@ -375,6 +387,14 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             try { svc.startActivity(it) } catch (_: Exception) {}
         }
     }
+
+    private fun isOnlyGameView(summary: String): Boolean {
+        val parts = summary.split(" | ").map { it.trim() }.filter { it.isNotEmpty() }
+        return parts.isNotEmpty() && parts.all { it.equals("Game view", ignoreCase = true) }
+    }
+
+    /** 給 Env.isGameViewOnly() 用：即時掃一次元件 */
+    fun gameViewOnly(): Boolean = try { isOnlyGameView(scanNodes().summary) } catch (e: Exception) { false }
 
     /** 用無障礙動作點擊元件（自己不能點就往上找可點的父元件） */
     private fun clickNode(n: AccessibilityNodeInfo): Boolean {

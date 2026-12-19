@@ -137,6 +137,9 @@ class AutoService : AccessibilityService(), Env {
         current?.let { ad.start(it, reason) }
     }
 
+    /** 目前畫面的元件是否只有遊戲本身（Unity 的「Game view」）——是的話就不是廣告 */
+    override fun isGameViewOnly(): Boolean = ad.gameViewOnly()
+
     override fun back() {
         performGlobalAction(GLOBAL_ACTION_BACK)
     }
@@ -205,7 +208,11 @@ class AutoService : AccessibilityService(), Env {
         step = "讀取前景 App"
         val pkg = topAppPackage()
         step = "截圖"
-        val bmp = withTimeoutOrNull(5000) { screenshot() }
+        // 截圖前先把浮球變透明，避免浮球蓋住遊戲按鈕／文字造成認不出來
+        withContext(Dispatchers.Main) { overlay?.alpha = 0f }
+        delay(80)
+        val bmp = try { withTimeoutOrNull(5000) { screenshot() } }
+                  finally { withContext(Dispatchers.Main) { overlay?.alpha = 1f } }
         if (bmp == null) {
             status("截圖失敗")
             log.line("⚠ 截圖失敗或 5 秒沒有回應，略過這一輪")

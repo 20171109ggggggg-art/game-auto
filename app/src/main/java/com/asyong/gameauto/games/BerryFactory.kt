@@ -243,6 +243,16 @@ object BerryFactory : GameModule() {
             if (!off0 && !ham0) {
                 // 不是任何認得的遊戲畫面 → 多半是廣告還沒結束（例如連續兩則廣告），交給廣告處理
                 unknownTicks++
+                if (unknownTicks >= UNKNOWN_AS_AD_TICKS && env.isGameViewOnly()) {
+                    // 只有 Game view：是遊戲自己的畫面（不是廣告），不要當廣告處理
+                    if (unknownTicks == UNKNOWN_AS_AD_TICKS) {
+                        env.log.line("  遊戲畫面認不出來，但只有 Game view（是遊戲本身），不當廣告處理")
+                        env.log.shot(scr.bmp, "unknown_game_view")
+                    }
+                    env.status("遊戲畫面（未知），等待…")
+                    if (unknownTicks > 30) { unknownTicks = 0; env.back() }   // 卡 1 分鐘按一次返回
+                    return
+                }
                 if (unknownTicks >= UNKNOWN_AS_AD_TICKS) {
                     unknownTicks = 0
                     adTrigger = null
