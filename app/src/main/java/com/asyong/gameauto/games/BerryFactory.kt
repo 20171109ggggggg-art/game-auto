@@ -31,6 +31,8 @@ object BerryFactory : GameModule() {
     private val LOGI_ACCEPT = Tpl("berry/tpl/logistics_accept", REF, floatArrayOf(0.65f, 0.33f, 0.97f, 0.50f))
     private val ASLEEP = Tpl("berry/tpl/forklift_asleep", REF, floatArrayOf(0.25f, 0.33f, 0.80f, 0.50f))
     private const val TH_ASLEEP = 0.72f
+    /** 打瞌睡的頭像（右側）：浮球面板常蓋住左邊那行字，所以頭像也認 */
+    private val ASLEEP_FACE = Tpl("berry/tpl/forklift_face", 720f, floatArrayOf(0.70f, 0.30f, 0.97f, 0.50f))
     /** 右下角 3 個訂單頭像，獎勵小圖示在頭像右下（1159 寬座標）；金幣＋鈔票圖示 = 金錢獎勵 */
     private val SLOT_AVATAR_Y = intArrayOf(2090, 2255, 2420)
     private const val SLOT_AVATAR_X = 998
@@ -325,12 +327,14 @@ object BerryFactory : GameModule() {
         }
 
         // 堆高機睡著（THE FORKLIFT FELL ASLEEP! WAKE IT UP）→ 點右邊打瞌睡的頭像
+        val face = scr.find("forklift_face", ASLEEP_FACE)
         val zz = scr.find("forklift_asleep", ASLEEP)
-        if (zz.score >= TH_ASLEEP) {
+        if (face.score >= TH_BUTTON || zz.score >= TH_ASLEEP) {
             nWake++
-            val x = zz.cx + (scr.fullW * 0.333f).toInt()
-            val y = zz.cy + (scr.fullW * 0.013f).toInt()
-            env.log.line("✔ 堆高機睡著了，點頭像叫醒（${f(zz.score)}）於 ($x,$y)　累計 $nWake")
+            // 優先用頭像位置（不會被浮球擋住）；只認到文字時才用文字推算頭像位置
+            val x = if (face.score >= TH_BUTTON) face.cx else zz.cx + (scr.fullW * 0.333f).toInt()
+            val y = if (face.score >= TH_BUTTON) face.cy else zz.cy + (scr.fullW * 0.013f).toInt()
+            env.log.line("✔ 堆高機睡著了，點頭像叫醒（頭像 ${f(face.score)}／文字 ${f(zz.score)}）於 ($x,$y)　累計 $nWake")
             env.log.shot(scr.bmp, "forklift_asleep")
             env.tap(x, y)
             env.status("已叫醒堆高機（$nWake）")
