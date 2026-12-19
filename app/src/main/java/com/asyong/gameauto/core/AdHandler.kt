@@ -37,6 +37,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             Triple("右上淺色圓形 ✕", Tpl("common/tpl/x_light_circle_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
             Triple("右上細線 ✕", Tpl("common/tpl/x_thin_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.80f),
             Triple("右上 ›", Tpl("common/tpl/chevron_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
+            Triple("右上深色圓形 »", Tpl("common/tpl/skip_circle_dark_tr", 720f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
             Triple("右上 »（細）", Tpl("common/tpl/dbl_chevron_tr", 1220f, floatArrayOf(0.60f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
             Triple("左上細線 ✕", Tpl("common/tpl/x_thin_tl", 720f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), 0.90f),
             Triple("左上 ✕", Tpl("common/tpl/x_coin_tl", 1220f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), TH_CORNER),
@@ -267,6 +268,19 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             }
         }
 
+        // 右上角無標籤按鈕：廣告出現 30 秒以上、且 15 秒內沒看到倒數文字才點
+        nodes.cornerBtn?.let { r ->
+            val okTime = now - adSeenAt >= 30_000 && (lastCountdownAt == 0L || now - lastCountdownAt >= 15_000)
+            if (okTime && !isDead(r.centerX(), r.centerY())) {
+                env.log.line("  點擊右上角無標籤按鈕於 (${r.centerX()},${r.centerY()})（${sec}s）")
+                env.log.shot(scr.bmp, "ad_click_corner_node")
+                env.tap(r.centerX(), r.centerY())
+                if (noteTap(r.centerX(), r.centerY(), "右上無標籤按鈕")) { lastProgress = now; stallStep = 0 }
+                delay(1500)
+                return
+            }
+        }
+
         if (now - lastDump > 15_000) {
             lastDump = now
             env.log.line("  未辨識的廣告畫面（$pkg，${sec}s，RewardX=${"%.2f".format(rx.score)}，右上角=${"%.2f".format(bestCorner)}）：元件文字＝${nodes.summary.take(160)}")
@@ -326,6 +340,8 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         /** 所有關閉候選，已依「越靠畫面上方越優先」排序 */
         val closes: List<Pair<String, Rect>>,
         val summary: String, val dump: String,
+        /** 右上角沒有任何標籤的小按鈕（很多廣告的 ✕／» 都是這種） */
+        val cornerBtn: Rect?,
         /** 「Close Ad? You will lose your reward」對話框的 RESUME 鈕 */
         val resume: Rect?,
     )
@@ -336,6 +352,10 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         var idClose: Pair<String, Rect>? = null
         val textCloses = ArrayList<Pair<String, Rect>>()
         var svgClose: Pair<String, Rect>? = null
+        var cornerBtn: Rect? = null
+        val dm = svc.resources.displayMetrics
+        val sw = dm.widthPixels
+        val sh = dm.heightPixels
         var loseDialog = false
         var resumeRect: Rect? = null
         val texts = ArrayList<String>()
@@ -383,6 +403,14 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                         && r.width() in 20..400 && r.height() in 20..400 && isCloseSvg(text)) {
                         svgClose = "SVG ✕" to Rect(r)
                     }
+                    // 右上角、可點、完全沒有標籤的小按鈕
+                    if (cornerBtn == null && node.isClickable && text.isEmpty() && desc.isEmpty()
+                        && node.viewIdResourceName.isNullOrEmpty()
+                        && r.centerX() > sw * 0.80 && r.centerY() < sh * 0.12
+                        && r.width() in 16..(sw * 0.15).toInt() && r.height() in 16..(sw * 0.15).toInt()
+                        && root.packageName?.toString() != "com.android.systemui") {
+                        cornerBtn = Rect(r)
+                    }
                     // 沒有文字、只有 id 的關閉鈕（例：ia_clickable_close_button、android-store-view-close）
                     val vid = node.viewIdResourceName?.lowercase().orEmpty()
                     if (idClose == null && vid.contains("close") && !vid.contains("enclose")
@@ -403,6 +431,6 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             all.add("Reward granted ✕" to Rect(gr.right + gr.height() / 2, gr.top, gr.right + gr.height() * 2, gr.bottom))
         }
         all.sortBy { it.second.centerY() }
-        return NodeScan(waitText, all, texts.joinToString(" | "), dump.toString(), if (loseDialog) resumeRect else null)
+        return NodeScan(waitText, all, texts.joinToString(" | "), dump.toString(), cornerBtn, if (loseDialog) resumeRect else null)
     }
 }
