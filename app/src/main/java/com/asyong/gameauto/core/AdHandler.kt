@@ -31,6 +31,34 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         private const val COUNT_LOG_MS = 30_000L
         private const val COUNT_SHOT_MS = 60_000L
         private val NUM_RE = Regex("\\d+")
+        /** 按鈕分數高於這個值不用連續兩輪確認就直接點 */
+        private const val TH_INSTANT = 0.95f
+        /** 倒數文字多久沒變、但畫面一直在動 → 判定元件文字已凍結（以畫面為準） */
+        private const val FROZEN_TEXT_MS = 12_000L
+
+        /** 廣告商辨識：比對前景類別、元件 id／類別、視窗標題（小寫） */
+        private val SDK_PATTERNS = listOf(
+            "AppLovin" to listOf("applovin"),
+            "Google" to listOf("gms.ads", "googleads", "doubleclick", "com.google.android.gms.ads"),
+            "Meta" to listOf("facebook.ads", "audiencenetwork"),
+            "Unity" to listOf("unity3d.ads", "unity3d.services", "unityads"),
+            "Mintegral" to listOf("mbridge", "mintegral"),
+            "DT Exchange (Fyber)" to listOf("ia_fyber", "inneractive", "fyber", "ia_clickable", "ia_endcard", "iainternalbrowser"),
+            "ironSource" to listOf("ironsource"),
+            "Liftoff (Vungle)" to listOf("vungle", "liftoff"),
+            "Pangle" to listOf("bytedance", "pangle", "com.bytedance.sdk"),
+            "Moloco" to listOf("moloco"),
+            "BIGO" to listOf("bigo"),
+            "BidMachine" to listOf("bidmachine"),
+            "InMobi" to listOf("inmobi"),
+            "Chartboost" to listOf("chartboost"),
+            "Yandex" to listOf("yandex"),
+        )
+        /** 這些廣告商按返回通常沒用（模擬器版經驗），保底時跳過「按返回」直接點角落 */
+        private val NO_BACK_SDKS = setOf("AppLovin", "Moloco", "Unity")
+        /** AppLovin：關閉鈕會淡出，點一下左上角把它叫出來（模擬器版經驗位置，換算成比例） */
+        private const val AL_REVEAL_EVERY_MS = 10_000L
+        private const val AL_REVEAL_AFTER_MS = 30_000L
 
         private val REWARD_X = Tpl("common/tpl/reward_granted_x", 1159f, floatArrayOf(0.55f, 0.0f, 1.0f, 0.15f))
 
@@ -138,6 +166,29 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     /** 本次廣告的點擊紀錄（結束時印出摘要） */
     private val tapHistory = ArrayList<String>()
     private var unknownDumps = 0
+    /** 目前判斷的廣告商（others＝認不出） */
+    private var sdk = "未知"
+    /** 連續兩輪確認：上一輪看到、還沒點的按鈕 */
+    private var pendingKey = ""
+    private var lastReveal = 0L
+    /** 倒數文字上次變化以來，畫面有變化的輪數（判斷元件文字凍結） */
+    private var changedTicksSinceText = 0
+    private var frozenLogged = false
+
+    /** 連續兩輪看到同一個按鈕才點（分數很高的直接點）；回傳 true＝這輪可以點 */
+    private fun confirmTap(key: String, label: String, instant: Boolean): Boolean {
+        if (instant || pendingKey == key) { pendingKey = ""; return true }
+        pendingKey = key
+        env.status("確認按鈕「$label」中…")
+        return false
+    }
+
+    private fun detectSdk(nodesDump: String): String {
+        val act = ((env as? AutoService)?.lastActivity ?: "").lowercase()
+        val hay = act + "\n" + nodesDump.lowercase()
+        for ((name, pats) in SDK_PATTERNS) if (pats.any { hay.contains(it) }) return name
+        return "其他"
+    }
 
     /** 倒數文字裡的數字全部是 0（例：Reward in 0 seconds、0s）→ 倒數其實已結束 */
     private fun isZeroCountdown(t: String): Boolean {
@@ -187,6 +238,8 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         lastCountLog = 0; lastCountShot = 0
         lastPkgSeen = null
         tapHistory.clear(); unknownDumps = 0
+        sdk = "未知"; pendingKey = ""; lastReveal = 0
+        changedTicksSinceText = 0; frozenLogged = false
         env.log.line("▶ 進入廣告處理：$reason")
         env.status("廣告處理中…")
     }
@@ -198,7 +251,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         game = null
         env.log.line(msg)
         if (tapHistory.isNotEmpty() || unknownDumps > 0) {
-            env.log.line("  本次廣告摘要：點擊 ${tapHistory.size} 次〔${tapHistory.takeLast(12).joinToString("；")}〕、未辨識截圖 $unknownDumps 次")
+            env.log.line("  本次廣告摘要（$sdk）：點擊 ${tapHistory.size} 次〔${tapHistory.takeLast(12).joinToString("；")}〕、未辨識截圖 $unknownDumps 次")
         }
         env.status("等待中…")
     }
@@ -208,6 +261,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         val g = game ?: run { active = false; return }
         val now = SystemClock.uptimeMillis()
         val sec = (now - startAt) / 1000
+        staticUpdatedThisTick = false
 
         // 回到遊戲畫面
         if (pkg == g.pkg && g.isHome(scr)) {
@@ -256,6 +310,16 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         (env as? AutoService)?.step = "讀取廣告元件"
         val nodes = scanNodes()
         (env as? AutoService)?.step = "廣告判斷"
+        if (pkg == g.pkg || pkg !in EXTERNAL_PKGS) {
+            val s2 = detectSdk(nodes.dump)
+            if (s2 != "其他" && s2 != sdk) {
+                env.log.line("  廣告商：$s2（前景＝${(env as? AutoService)?.lastActivity ?: "?"}，${sec}s）")
+                sdk = s2
+            } else if (sdk == "未知") {
+                sdk = s2
+                env.log.line("  廣告商：$s2（前景＝${(env as? AutoService)?.lastActivity ?: "?"}，${sec}s）")
+            }
+        }
         // 元件只有「Game view」＝遊戲自己的畫面（例如被浮球擋住沒認出來的辦公室），不是廣告：
         // 連續 2 輪就結束廣告處理，而且絕不在遊戲畫面上點角落
         if (pkg == g.pkg && isOnlyGameView(nodes.summary)) {
@@ -289,11 +353,14 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         }
         var waitText = nodes.waitText
         if (waitText != null) {
+            val screenChanged = updateStatic(scr)
             if (waitText != waitTextSeen) {
                 waitTextSeen = waitText
                 waitTextSince = now
                 staleLogged = false
-            }
+                changedTicksSinceText = 0
+                frozenLogged = false
+            } else if (screenChanged) changedTicksSinceText++
             // 「Reward in N seconds」通常只有廣告被暫停時才會停住，所以給 60 秒；其他倒數文字 8 秒
             val staleLimit = if (waitText.lowercase().contains("reward in")) REWARD_IN_STALE_MS else STALE_MS
             when {
@@ -308,6 +375,24 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                     if (!grantedLogged) {
                         grantedLogged = true
                         env.log.line("  同時出現倒數「$waitText」跟「Reward granted」，以 Reward granted 為準（${sec}s）")
+                    }
+                    waitText = null
+                }
+                // 以畫面為準：倒數文字 12 秒沒變、但畫面一直在變（至少 3 輪），表示元件文字凍結了（實際畫面早就換了）
+                now - waitTextSince > FROZEN_TEXT_MS && changedTicksSinceText >= 3 -> {
+                    if (!frozenLogged) {
+                        frozenLogged = true
+                        env.log.line("  倒數文字「$waitText」${(now - waitTextSince) / 1000} 秒沒變，但畫面一直在變（${changedTicksSinceText} 次），判定元件文字凍結，改以畫面為準（${sec}s）")
+                        val name = env.log.shot(scr.bmp, "ad_text_frozen")
+                        env.log.text("ad_text_frozen_nodes", "截圖：$name\n套件：$pkg\n\n${nodes.dump}")
+                    }
+                    waitText = null
+                }
+                // 以畫面為準：截圖已經看到「Reward granted ✕」
+                now - waitTextSince > 4_000 && scr.find("reward_granted_x", REWARD_X).score >= TH_REWARD_X -> {
+                    if (!grantedLogged) {
+                        grantedLogged = true
+                        env.log.line("  元件還顯示倒數「$waitText」，但畫面已出現「Reward granted ✕」，以畫面為準（${sec}s）")
                     }
                     waitText = null
                 }
@@ -340,7 +425,6 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                     env.log.text("ad_counting_nodes", "截圖：$name\n套件：$pkg\n倒數文字：$waitText\n\n${nodes.dump}")
                 }
             }
-            updateStatic(scr)
             wasCounting = true
             lastProgress = now
             env.status("廣告倒數中：${waitText}（${sec}s）")
@@ -354,6 +438,9 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             env.log.text("ad_after_countdown_nodes", "截圖：$name\n\n${nodes.dump}")
         }
         val hit = nodes.closes.firstOrNull { !isCooling(spotKey("node", it.second.centerX(), it.second.centerY()), now) }
+        if (hit != null && !confirmTap(spotKey("node", hit.second.centerX(), hit.second.centerY()), hit.first, false)) {
+            return
+        }
         if (hit != null) {
             val r = hit.second
             val key = spotKey("node", r.centerX(), r.centerY())
@@ -374,6 +461,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         val rx = scr.find("reward_granted_x", REWARD_X)
         val rxX = rx.cx + (rx.w * 0.40f).toInt()   // ✕ 在模板右端約 0.92 處
         if (rx.score >= TH_REWARD_X && !isCooling(spotKey("tpl", rxX, rx.cy), now)) {
+            if (!confirmTap(spotKey("tpl", rxX, rx.cy), "Reward granted ✕", rx.score >= TH_INSTANT)) return
             val x = rxX
             env.log.line("  偵測到「Reward granted ✕」（${"%.2f".format(rx.score)}），點 ✕ 於 ($x,${rx.cy})（${sec}s）")
             markedShot(scr.bmp, "ad_click_reward_x", x, rx.cy)
@@ -396,6 +484,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             }
             // 圖片比對跟元件分開計算冷卻：元件點太早被冷卻，不影響圖片認到 ✕ 時直接點
             if (h.score >= th && !isCooling(spotKey("tpl", h.cx, h.cy), now)) {
+                if (!confirmTap(spotKey("tpl", h.cx, h.cy), label, h.score >= TH_INSTANT)) return
                 env.log.line("  偵測到「$label」（${"%.2f".format(h.score)}），點擊於 (${h.cx},${h.cy})（${sec}s）")
                 markedShot(scr.bmp, "ad_click_corner", h.cx, h.cy)
                 env.tap(h.cx, h.cy)
@@ -409,6 +498,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         nodes.cornerBtn?.let { r ->
             val okTime = now - adSeenAt >= 30_000 && (lastCountdownAt == 0L || now - lastCountdownAt >= 15_000)
             if (okTime && !isCooling(spotKey("cn", r.centerX(), r.centerY()), now)) {
+                if (!confirmTap(spotKey("cn", r.centerX(), r.centerY()), "右上無標籤按鈕", false)) return
                 env.log.line("  點擊右上角無標籤按鈕於 (${r.centerX()},${r.centerY()})（${sec}s）")
                 markedShot(scr.bmp, "ad_click_corner_node", r.centerX(), r.centerY(), r)
                 env.tap(r.centerX(), r.centerY())
@@ -418,17 +508,32 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             }
         }
 
+        pendingKey = ""
+
+        // AppLovin：關閉鈕會淡出看不到，每 10 秒點一下左上角把它叫出來（沒在倒數、廣告出現 30 秒後）
+        if (sdk == "AppLovin" && now - adSeenAt >= AL_REVEAL_AFTER_MS && now - lastReveal >= AL_REVEAL_EVERY_MS
+            && (lastCountdownAt == 0L || now - lastCountdownAt >= 15_000)) {
+            lastReveal = now
+            val x = (scr.fullW * 0.098f).toInt(); val y = (scr.fullH * 0.045f).toInt()
+            env.log.line("  AppLovin：點左上角 ($x,$y) 叫出淡出的關閉鈕（${sec}s）")
+            markedShot(scr.bmp, "ad_applovin_reveal", x, y)
+            env.tap(x, y)
+            tapHistory.add("${sec}s AppLovin喚出($x,$y)")
+            delay(600)
+            return
+        }
+
         if (now - lastDump > 15_000) {
             lastDump = now
             unknownDumps++
-            env.log.line("  未辨識的廣告畫面（$pkg，${sec}s，RewardX=${"%.2f".format(rx.score)}，右上角=${"%.2f".format(bestCorner)}，畫面靜止 ${(now - staticSince) / 1000}s，距上次進展 ${(now - lastProgress) / 1000}s）：元件文字＝${nodes.summary.take(160)}")
+            env.log.line("  未辨識的廣告畫面（$pkg，${sec}s，廣告商=$sdk，RewardX=${"%.2f".format(rx.score)}，右上角=${"%.2f".format(bestCorner)}，畫面靜止 ${(now - staticSince) / 1000}s，距上次進展 ${(now - lastProgress) / 1000}s）：元件文字＝${nodes.summary.take(160)}")
             val name = env.log.shot(scr.bmp, "ad_unknown")
             env.log.text("ad_unknown_nodes", "截圖：$name\n套件：$pkg\n\n${nodes.dump}")
         }
         env.status("廣告中，尚未出現關閉鈕（${sec}s）")
 
         // 畫面靜止 45 秒（縮圖幾乎沒變）、且 15 秒內沒有倒數 → 先點四角常見關閉位置（不按返回，避免失去獎勵）
-        updateStatic(scr)
+        if (!staticUpdatedThisTick) updateStatic(scr)
         val noCountdown = lastCountdownAt == 0L || now - lastCountdownAt >= 15_000
         if (now - staticSince >= 45_000 && noCountdown) {
             env.log.line("  畫面靜止 ${(now - staticSince) / 1000} 秒，點四角常見關閉位置（${sec}s）")
@@ -445,8 +550,12 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         val stuck = now - lastProgress
         when {
             stallStep == 0 && stuck > STALL_FIRST_MS -> {
-                env.log.line("  ${stuck / 1000} 秒認不出按鈕，保底 1/3：按返回")
-                env.back()
+                if (sdk in NO_BACK_SDKS) {
+                    env.log.line("  ${stuck / 1000} 秒認不出按鈕，保底 1/3：$sdk 按返回通常沒用，略過返回")
+                } else {
+                    env.log.line("  ${stuck / 1000} 秒認不出按鈕，保底 1/3：按返回（$sdk）")
+                    env.back()
+                }
                 stallStep = 1; stallAt = now
             }
             stallStep == 1 && now - stallAt > STALL_STEP_MS -> {
@@ -468,16 +577,21 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     }
 
     /** 更新畫面靜止計時（縮圖平均灰階差 > 2 視為有變化） */
-    private fun updateStatic(scr: Matcher.Screen) {
+    private var staticUpdatedThisTick = false
+    /** 回傳這輪畫面是否有變化 */
+    private fun updateStatic(scr: Matcher.Screen): Boolean {
+        staticUpdatedThisTick = true
         val now = SystemClock.uptimeMillis()
         val sig = signature(scr.bmp)
         val prev = lastSig
+        var changed = false
         if (prev != null) {
             var diff = 0L
             for (i in sig.indices) diff += kotlin.math.abs(sig[i] - prev[i])
-            if (diff / sig.size > 20) staticSince = now
+            if (diff / sig.size > 20) { staticSince = now; changed = true }
         }
         lastSig = sig
+        return changed
     }
 
     private fun bringToFront(pkg: String) {

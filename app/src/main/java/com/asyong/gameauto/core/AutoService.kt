@@ -79,7 +79,17 @@ class AutoService : AccessibilityService(), Env {
         startWatcher()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    /** 最近一次前景切換的「套件/類別」（用來判斷廣告商） */
+    @Volatile var lastActivity: String = ""
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val e = event ?: return
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = e.packageName?.toString() ?: return
+        val cls = e.className?.toString() ?: return
+        if (pkg == packageName || pkg == "com.android.systemui" || !cls.contains('.')) return
+        lastActivity = "$pkg/$cls"
+    }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
