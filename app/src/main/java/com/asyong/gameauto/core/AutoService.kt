@@ -87,7 +87,7 @@ class AutoService : AccessibilityService(), Env {
         if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = e.packageName?.toString() ?: return
         val cls = e.className?.toString() ?: return
-        if (pkg == packageName || pkg == "com.android.systemui" || !cls.contains('.')) return
+        if (pkg == packageName || pkg == "com.android.systemui" || pkg.contains("screenshot") || !cls.contains('.')) return
         lastActivity = "$pkg/$cls"
     }
     override fun onInterrupt() {}

@@ -100,6 +100,8 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         )
         /** 離開遊戲（到其他一般 App）連續幾輪就結束廣告處理，不在別的 App 裡點東西 */
         private const val LEFT_GAME_TICKS = 3
+        /** 系統截圖縮圖等浮在上層的視窗：完全忽略，不算廣告、不算離開遊戲 */
+        private val IGNORE_PKGS = setOf("com.miui.screenshot", "com.android.screenshot", "com.google.android.screenshot")
     }
 
     var active = false
@@ -284,6 +286,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
 
         // 前景是其他一般 App（不是遊戲、不是商店／瀏覽器／選擇 App 視窗）→ 使用者自己切走了，不要在別的 App 裡點
         if (pkg == null) return
+        if (pkg in IGNORE_PKGS) { env.status("截圖中，暫停判斷…"); return }
         if (pkg != lastPkgSeen) {
             if (lastPkgSeen != null) env.log.line("  前景切換：$lastPkgSeen → $pkg（${sec}s）")
             lastPkgSeen = pkg
@@ -297,14 +300,13 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         }
         leftGameTicks = 0
 
-        if (!adSeen) {
-            adSeen = true
-            adSeenAt = now
-            env.log.line("  廣告已出現（${sec}s，$pkg）")
-        }
-
         // 跳到商店／瀏覽器 → 返回
-        if (pkg != null && pkg in EXTERNAL_PKGS) {
+        if (pkg in EXTERNAL_PKGS) {
+            if (!adSeen) {
+                adSeen = true
+                adSeenAt = now
+                env.log.line("  廣告已出現（${sec}s，跳到 $pkg）")
+            }
             env.log.line("  廣告跳到外部（$pkg），按返回")
             env.back()
             delay(1500)
@@ -332,6 +334,12 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                 finish("■ 畫面是遊戲本身（只有 Game view），不是廣告，結束廣告處理（${sec}s）")
             } else env.status("確認是不是廣告…")
             return
+        }
+        // 確認畫面上真的有遊戲以外的東西才算「廣告已出現」（對話框關閉動畫、截圖縮圖都不算）
+        if (!adSeen) {
+            adSeen = true
+            adSeenAt = now
+            env.log.line("  廣告已出現（${sec}s，$pkg）")
         }
         gameViewTicks = 0
         // 單次廣告最長時間：不管是否在倒數都要檢查（以前倒數中會跳過，曾因倒數文字凍結卡 1.5 小時）
@@ -687,6 +695,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         for (w in wins) {
             val root = w.root ?: continue
             if (root.packageName?.toString() == svc.packageName) continue   // 略過自己的懸浮視窗
+            if (root.packageName?.toString() in IGNORE_PKGS) continue        // 略過系統截圖縮圖
             dump.append("== window type=${w.type} layer=${w.layer} pkg=${root.packageName} title=${w.title ?: ""} class=${root.className ?: ""}\n")
             val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
             stack.add(root to 0)

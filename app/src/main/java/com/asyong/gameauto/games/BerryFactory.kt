@@ -183,7 +183,12 @@ object BerryFactory : GameModule() {
     /** 遊戲在前景但畫面認不出來（不是倉庫／辦公室／主畫面…）連續幾輪，就當成廣告交給廣告處理 */
     private const val UNKNOWN_AS_AD_TICKS = 2
     private var unknownTicks = 0
-    private fun arm(name: String, tpl: Tpl, blue: Boolean) { adTrigger = AdTrigger(name, tpl, blue); adRetry = 0 }
+    private fun arm(name: String, tpl: Tpl, blue: Boolean) { adTrigger = AdTrigger(name, tpl, blue).also { lastArmed = it }; adRetry = 0; afterTry = false }
+    /** 最後一次點過的廣告按鈕（廣告處理外出現 OOOPS 時，用來知道 TRY AGAIN 後要重點哪顆） */
+    private var lastArmed: AdTrigger? = null
+    /** 剛點過 TRY AGAIN：只等 5 秒就重點廣告按鈕（TRY AGAIN 本身不會播廣告） */
+    private var afterTry = false
+    private const val AFTER_TRY_GRACE_MS = 5_000L
 
     private var nAccept = 0
     private var nVip = 0
@@ -196,7 +201,7 @@ object BerryFactory : GameModule() {
     private var lastNotHomeLog = 0L
 
     override fun reset() {
-        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; nPick = 0; lastPickAt = 0; x2Used = false; nX2 = 0; nav = Nav.NONE; lastSkipTrip = 0; nSkip = 0; nBuild = 0; nAutoOn = 0; lastBuildAt = 0; lastAutoOnAt = 0; tryInRow = 0; lastNotHomeLog = 0
+        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; nPick = 0; lastPickAt = 0; x2Used = false; nX2 = 0; nav = Nav.NONE; lastSkipTrip = 0; nSkip = 0; nBuild = 0; nAutoOn = 0; lastBuildAt = 0; lastAutoOnAt = 0; tryInRow = 0; lastNotHomeLog = 0; lastArmed = null; afterTry = false
     }
 
     override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim、物流辦公室 ACCEPT $nLogi、叫醒堆高機 $nWake、選非金錢獎勵 $nPick、REWARD X2 $nX2、辦公室加速 $nSkip、BUILD $nBuild、AUTO ORDER 改 ON $nAutoOn"
@@ -294,9 +299,12 @@ object BerryFactory : GameModule() {
         if (ta.score >= TH_TRY) {
             nTry++
             tryInRow = 0
-            env.log.line("  影片沒載入（OOOPS），點 TRY AGAIN（${f(ta.score)}）")
+            val last = lastArmed
+            env.log.line("  影片沒載入（OOOPS），點 TRY AGAIN（${f(ta.score)}）${if (last != null) "，5 秒後重點「${last.name}」" else ""}")
             env.tap(ta.cx, ta.cy)
-            adTrigger = null
+            adTrigger = last
+            adRetry = 0
+            afterTry = last != null
             env.startAd("TRY AGAIN 後等待廣告")
             return
         }
@@ -425,11 +433,16 @@ object BerryFactory : GameModule() {
                 tryInRow = 0
                 return AdHome.GIVE_UP
             }
-            env.log.line("  影片沒載入（OOOPS），點 TRY AGAIN 第 $tryInRow 次")
+            env.log.line("  影片沒載入（OOOPS），點 TRY AGAIN 第 $tryInRow 次${adTrigger?.let { "，5 秒後重點「${it.name}」" } ?: ""}")
             env.tap(ta.cx, ta.cy)
+            afterTry = adTrigger != null
             return AdHome.CONTINUE
         }
-        val grace = if (!adSeen && adTrigger != null) AD_RETRY_GRACE_MS else AD_START_GRACE_MS
+        val grace = when {
+            afterTry && adTrigger != null -> AFTER_TRY_GRACE_MS
+            !adSeen && adTrigger != null -> AD_RETRY_GRACE_MS
+            else -> AD_START_GRACE_MS
+        }
         if (sinceAdStartMs < grace) {
             env.status("等待廣告開始…")
             return AdHome.WAIT
@@ -441,7 +454,9 @@ object BerryFactory : GameModule() {
             if (h.score >= TH_BUTTON && colorOk) {
                 if (adRetry < AD_RETRY_MAX) {
                     adRetry++
-                    env.log.line("⚠ 點了「${t.name}」${sinceAdStartMs / 1000} 秒廣告都沒出來，按鈕還在，再點一次（第 $adRetry 次）")
+                    env.log.line(if (afterTry) "▶ TRY AGAIN 後 ${sinceAdStartMs / 1000} 秒，重點「${t.name}」（第 $adRetry 次）"
+                                 else "⚠ 點了「${t.name}」${sinceAdStartMs / 1000} 秒廣告都沒出來，按鈕還在，再點一次（第 $adRetry 次）")
+                    afterTry = false
                     env.log.shot(scr.bmp, "ad_not_shown")
                     env.tap(h.cx, h.cy)
                     env.status("廣告沒出來，重點「${t.name}」（$adRetry/$AD_RETRY_MAX）")
@@ -455,6 +470,7 @@ object BerryFactory : GameModule() {
             env.log.line("  沒看到廣告畫面，但「${t.name}」按鈕已消失，視為完成")
         }
         adTrigger = null
+        afterTry = false
         tryInRow = 0
         return AdHome.DONE
     }
