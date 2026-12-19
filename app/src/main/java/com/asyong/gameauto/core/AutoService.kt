@@ -189,7 +189,8 @@ class AutoService : AccessibilityService(), Env {
             lg.line("■ $reason${g?.summary()?.let { if (it.isNotEmpty()) "：$it" else "" } ?: ""}")
             lg.close()
         }
-        logs.clear()
+        // 不清掉 logs：停止後還在收尾的那一輪若再寫記錄，會寫進已關閉的記錄（直接丟棄），
+        // 不會用同一個資料夾重開一份新的 run.log 去覆蓋電腦上的完整記錄。下次「開始」才清掉。
         updateOverlay("已停止")
     }
 

@@ -79,23 +79,43 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     /** 最後一次看到倒數文字的時間；左上角 ✕ 很容易是倒數膠囊裡的 ✕，要很確定倒數結束才點 */
     private var lastCountdownAt = 0L
     private var adSeenAt = 0L
-    /** 同一個位置點了 3 次畫面都沒變 → 列為無效位置，這則廣告不再點它，也不算「有進展」 */
-    private val deadSpots = HashSet<Long>()
-    private var lastTapKey = Long.MIN_VALUE
+    /**
+     * 點擊冷卻：同一個位置（依來源分開：元件 node／圖片 tpl／右上無標籤 cn）連點 3 次沒反應 →
+     * 冷卻 15 秒後再試，次數不限；每一輪換點法（座標點擊 ↔ 無障礙點擊元件）。
+     * 只有每個位置的第一次點擊算「有進展」，重試不算，所以保底計時照樣會走。
+     */
+    private val coolUntil = HashMap<String, Long>()
+    private val tapRound = HashMap<String, Int>()
+    private val everTapped = HashSet<String>()
+    private var lastTapKey = ""
     private var sameTapCount = 0
-    private fun spotKey(x: Int, y: Int): Long = ((x / 40).toLong() shl 32) or (y / 40).toLong()
-    private fun isDead(x: Int, y: Int) = spotKey(x, y) in deadSpots
-    /** 記錄一次點擊；回傳 true 表示這次算有進展（不是重複點同一個沒反應的位置） */
-    private fun noteTap(x: Int, y: Int, label: String): Boolean {
-        val k = spotKey(x, y)
-        if (k == lastTapKey) sameTapCount++ else { lastTapKey = k; sameTapCount = 1 }
+    private fun spotKey(src: String, x: Int, y: Int) = "$src:${x / 40},${y / 40}"
+    private fun isCooling(key: String, now: Long) = (coolUntil[key] ?: 0L) > now
+    /** 這個位置目前是第幾輪（決定點法）；0 = 座標點擊，1 = 無障礙點擊元件 */
+    private fun roundOf(key: String) = tapRound[key] ?: 0
+    /** 記錄一次點擊；回傳 true 表示算「有進展」 */
+    private fun noteTap(key: String, label: String, x: Int, y: Int, now: Long): Boolean {
+        if (key == lastTapKey) sameTapCount++ else { lastTapKey = key; sameTapCount = 1 }
         if (sameTapCount >= 3) {
-            deadSpots.add(k)
-            env.log.line("  「$label」(${x},${y}) 已連點 3 次沒有反應，這則廣告不再點這個位置")
-            return false
+            coolUntil[key] = now + 15_000
+            tapRound[key] = roundOf(key) + 1
+            sameTapCount = 0
+            lastTapKey = ""
+            env.log.line("  「$label」($x,$y) 連點 3 次沒有反應，冷卻 15 秒後再試（下一輪改用${if (roundOf(key) % 2 == 1) "無障礙點擊元件" else "座標點擊"}）")
         }
-        return true
+        return everTapped.add(key)
     }
+    // 畫面靜止偵測（保底提早）：縮圖幾乎沒變化持續 45 秒、且沒有倒數 → 點四角常見關閉位置
+    private var lastSig: IntArray? = null
+    private var staticSince = 0L
+    private fun signature(bmp: android.graphics.Bitmap): IntArray {
+        val small = android.graphics.Bitmap.createScaledBitmap(bmp, 36, 80, true)
+        val px = IntArray(36 * 80)
+        small.getPixels(px, 0, 36, 0, 0, 36, 80)
+        if (small != bmp) small.recycle()
+        return IntArray(px.size) { i -> val c = px[i]; ((c shr 16) and 0xff) * 3 + ((c shr 8) and 0xff) * 6 + (c and 0xff) }
+    }
+
     // 倒數文字停住偵測：同一段倒數文字超過 STALE_MS 沒變，視為倒數已結束（有些廣告會殘留「1s」）
     private var waitTextSeen: String? = null
     private var waitTextSince = 0L
@@ -116,9 +136,9 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         adSeen = false
         leftGameTicks = 0
         lastCountdownAt = 0
-        deadSpots.clear()
-        lastTapKey = Long.MIN_VALUE
-        sameTapCount = 0
+        coolUntil.clear(); tapRound.clear(); everTapped.clear()
+        lastTapKey = ""; sameTapCount = 0
+        lastSig = null; staticSince = now
         env.log.line("▶ 進入廣告處理：$reason")
         env.status("廣告處理中…")
     }
@@ -223,13 +243,19 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             val name = env.log.shot(scr.bmp, "ad_after_countdown")
             env.log.text("ad_after_countdown_nodes", "截圖：$name\n\n${nodes.dump}")
         }
-        val hit = nodes.closes.firstOrNull { !isDead(it.second.centerX(), it.second.centerY()) }
+        val hit = nodes.closes.firstOrNull { !isCooling(spotKey("node", it.second.centerX(), it.second.centerY()), now) }
         if (hit != null) {
             val r = hit.second
-            env.log.line("  點擊廣告按鈕「${hit.first}」於 (${r.centerX()},${r.centerY()})（${sec}s）")
+            val key = spotKey("node", r.centerX(), r.centerY())
+            val useNodeClick = roundOf(key) % 2 == 1 && hit.third != null
+            env.log.line("  點擊廣告按鈕「${hit.first}」於 (${r.centerX()},${r.centerY()})${if (useNodeClick) "〔無障礙點擊〕" else ""}（${sec}s）")
             env.log.shot(scr.bmp, "ad_click_node")
-            env.tap(r.centerX(), r.centerY())
-            if (noteTap(r.centerX(), r.centerY(), hit.first)) { lastProgress = now; stallStep = 0 }
+            if (useNodeClick) {
+                if (!clickNode(hit.third!!)) env.tap(r.centerX(), r.centerY())
+            } else {
+                env.tap(r.centerX(), r.centerY())
+            }
+            if (noteTap(key, hit.first, r.centerX(), r.centerY(), now)) { lastProgress = now; stallStep = 0 }
             delay(1500)
             return
         }
@@ -237,12 +263,12 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         (env as? AutoService)?.step = "比對 Reward granted ✕"
         val rx = scr.find("reward_granted_x", REWARD_X)
         val rxX = rx.cx + (rx.w * 0.40f).toInt()   // ✕ 在模板右端約 0.92 處
-        if (rx.score >= TH_REWARD_X && !isDead(rxX, rx.cy)) {
+        if (rx.score >= TH_REWARD_X && !isCooling(spotKey("tpl", rxX, rx.cy), now)) {
             val x = rxX
             env.log.line("  偵測到「Reward granted ✕」（${"%.2f".format(rx.score)}），點 ✕ 於 ($x,${rx.cy})（${sec}s）")
             env.log.shot(scr.bmp, "ad_click_reward_x")
             env.tap(x, rx.cy)
-            if (noteTap(x, rx.cy, "Reward granted ✕")) { lastProgress = now; stallStep = 0 }
+            if (noteTap(spotKey("tpl", x, rx.cy), "Reward granted ✕", x, rx.cy, now)) { lastProgress = now; stallStep = 0 }
             delay(1500)
             return
         }
@@ -258,11 +284,12 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                 val sinceCountdown = now - lastCountdownAt
                 if (sinceSeen < 45_000 || (lastCountdownAt > 0 && sinceCountdown < 15_000)) continue
             }
-            if (h.score >= th && !isDead(h.cx, h.cy)) {
+            // 圖片比對跟元件分開計算冷卻：元件點太早被冷卻，不影響圖片認到 ✕ 時直接點
+            if (h.score >= th && !isCooling(spotKey("tpl", h.cx, h.cy), now)) {
                 env.log.line("  偵測到「$label」（${"%.2f".format(h.score)}），點擊於 (${h.cx},${h.cy})（${sec}s）")
                 env.log.shot(scr.bmp, "ad_click_corner")
                 env.tap(h.cx, h.cy)
-                if (noteTap(h.cx, h.cy, label)) { lastProgress = now; stallStep = 0 }
+                if (noteTap(spotKey("tpl", h.cx, h.cy), label, h.cx, h.cy, now)) { lastProgress = now; stallStep = 0 }
                 delay(1500)
                 return
             }
@@ -271,11 +298,11 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         // 右上角無標籤按鈕：廣告出現 30 秒以上、且 15 秒內沒看到倒數文字才點
         nodes.cornerBtn?.let { r ->
             val okTime = now - adSeenAt >= 30_000 && (lastCountdownAt == 0L || now - lastCountdownAt >= 15_000)
-            if (okTime && !isDead(r.centerX(), r.centerY())) {
+            if (okTime && !isCooling(spotKey("cn", r.centerX(), r.centerY()), now)) {
                 env.log.line("  點擊右上角無標籤按鈕於 (${r.centerX()},${r.centerY()})（${sec}s）")
                 env.log.shot(scr.bmp, "ad_click_corner_node")
                 env.tap(r.centerX(), r.centerY())
-                if (noteTap(r.centerX(), r.centerY(), "右上無標籤按鈕")) { lastProgress = now; stallStep = 0 }
+                if (noteTap(spotKey("cn", r.centerX(), r.centerY()), "右上無標籤按鈕", r.centerX(), r.centerY(), now)) { lastProgress = now; stallStep = 0 }
                 delay(1500)
                 return
             }
@@ -288,6 +315,28 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             env.log.text("ad_unknown_nodes", "截圖：$name\n套件：$pkg\n\n${nodes.dump}")
         }
         env.status("廣告中，尚未出現關閉鈕（${sec}s）")
+
+        // 畫面靜止 45 秒（縮圖幾乎沒變）、且 15 秒內沒有倒數 → 先點四角常見關閉位置（不按返回，避免失去獎勵）
+        val sig = signature(scr.bmp)
+        val prev = lastSig
+        if (prev != null) {
+            var diff = 0L
+            for (i in sig.indices) diff += kotlin.math.abs(sig[i] - prev[i])
+            if (diff / sig.size > 20) staticSince = now     // 平均灰階差 > 2 視為有變化（×10 縮放）
+        }
+        lastSig = sig
+        val noCountdown = lastCountdownAt == 0L || now - lastCountdownAt >= 15_000
+        if (now - staticSince >= 45_000 && noCountdown) {
+            env.log.line("  畫面靜止 ${(now - staticSince) / 1000} 秒，點四角常見關閉位置（${sec}s）")
+            env.log.shot(scr.bmp, "ad_static")
+            val w = scr.fullW; val h = scr.fullH
+            for ((fx, fy) in listOf(0.93f to 0.065f, 0.07f to 0.065f, 0.93f to 0.078f, 0.07f to 0.078f)) {
+                env.tap((w * fx).toInt(), (h * fy).toInt())
+                delay(900)
+            }
+            staticSince = now
+            return
+        }
 
         val stuck = now - lastProgress
         when {
@@ -327,6 +376,18 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         }
     }
 
+    /** 用無障礙動作點擊元件（自己不能點就往上找可點的父元件） */
+    private fun clickNode(n: AccessibilityNodeInfo): Boolean {
+        var cur: AccessibilityNodeInfo? = n
+        var depth = 0
+        while (cur != null && depth < 5) {
+            if (cur.isClickable) return try { cur.performAction(AccessibilityNodeInfo.ACTION_CLICK) } catch (e: Exception) { false }
+            cur = cur.parent
+            depth++
+        }
+        return false
+    }
+
     /** Material Design「close」圖示（14 或 24 尺寸）的路徑特徵 */
     private fun isCloseSvg(text: String): Boolean = try {
         val b64 = text.substringAfter("svg+xml;base64,").trim()
@@ -338,7 +399,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     private class NodeScan(
         val waitText: String?,
         /** 所有關閉候選，已依「越靠畫面上方越優先」排序 */
-        val closes: List<Pair<String, Rect>>,
+        val closes: List<Triple<String, Rect, AccessibilityNodeInfo?>>,
         val summary: String, val dump: String,
         /** 右上角沒有任何標籤的小按鈕（很多廣告的 ✕／» 都是這種） */
         val cornerBtn: Rect?,
@@ -349,9 +410,9 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     private fun scanNodes(): NodeScan {
         var waitText: String? = null
         var granted: Rect? = null
-        var idClose: Pair<String, Rect>? = null
-        val textCloses = ArrayList<Pair<String, Rect>>()
-        var svgClose: Pair<String, Rect>? = null
+        var idClose: Triple<String, Rect, AccessibilityNodeInfo?>? = null
+        val textCloses = ArrayList<Triple<String, Rect, AccessibilityNodeInfo?>>()
+        var svgClose: Triple<String, Rect, AccessibilityNodeInfo?>? = null
         var cornerBtn: Rect? = null
         val dm = svc.resources.displayMetrics
         val sw = dm.widthPixels
@@ -395,13 +456,13 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                         if (resumeRect == null && (low == "resume" || low == "繼續" || low == "继续" || low == "繼續觀看" || low == "continue watching")) resumeRect = Rect(r)
                         if (!low.endsWith("?") && !low.endsWith("？") && (low in CLOSE_WORDS || low.startsWith("close ") || low.endsWith(" close")
                                     || low.startsWith("skip ad") || low.startsWith("skip ") || low.endsWith("_close"))) {
-                            textCloses.add(s to Rect(r))
+                            textCloses.add(Triple(s, Rect(r), node))
                         }
                     }
                     // 文字其實是 SVG 圖示的按鈕（例：IAInterstitial 結束畫面右上 ✕）→ 解碼看是不是「關閉」圖示
                     if (svgClose == null && node.isClickable && text.contains("svg+xml;base64,")
                         && r.width() in 20..400 && r.height() in 20..400 && isCloseSvg(text)) {
-                        svgClose = "SVG ✕" to Rect(r)
+                        svgClose = Triple("SVG ✕", Rect(r), node)
                     }
                     // 右上角、可點、完全沒有標籤的小按鈕
                     if (cornerBtn == null && node.isClickable && text.isEmpty() && desc.isEmpty()
@@ -415,20 +476,20 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                     val vid = node.viewIdResourceName?.lowercase().orEmpty()
                     if (idClose == null && vid.contains("close") && !vid.contains("enclose")
                         && r.width() in 20..500 && r.height() in 20..500) {
-                        idClose = "id:${vid.substringAfterLast('/')}" to Rect(r)
+                        idClose = Triple("id:${vid.substringAfterLast('/')}", Rect(r), node)
                     }
                 }
                 for (i in node.childCount - 1 downTo 0) node.getChild(i)?.let { stack.add(it to depth + 1) }
             }
         }
         // 候選排序：越靠畫面上方越優先（真正的關閉鈕幾乎都在最上方；廣告圖裡的假 ✕ 常在中間）
-        val all = ArrayList<Pair<String, Rect>>()
+        val all = ArrayList<Triple<String, Rect, AccessibilityNodeInfo?>>()
         all.addAll(textCloses)
         svgClose?.let { all.add(it) }
         idClose?.let { all.add(it) }
         val gr = granted
         if (all.isEmpty() && gr != null) {
-            all.add("Reward granted ✕" to Rect(gr.right + gr.height() / 2, gr.top, gr.right + gr.height() * 2, gr.bottom))
+            all.add(Triple("Reward granted ✕", Rect(gr.right + gr.height() / 2, gr.top, gr.right + gr.height() * 2, gr.bottom), null))
         }
         all.sortBy { it.second.centerY() }
         return NodeScan(waitText, all, texts.joinToString(" | "), dump.toString(), cornerBtn, if (loseDialog) resumeRect else null)
