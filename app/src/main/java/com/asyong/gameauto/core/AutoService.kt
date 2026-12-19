@@ -124,7 +124,12 @@ class AutoService : AccessibilityService(), Env {
         }
     }
 
+    /** 最新狀態文字（浮球縮小時看不到，主畫面會顯示這個） */
+    @Volatile var lastStatus: String = ""
+        private set
+
     override fun status(s: String) {
+        lastStatus = s
         statusView?.post { statusView?.text = s }
     }
 
@@ -313,22 +318,47 @@ class AutoService : AccessibilityService(), Env {
 
     // ───────────── 懸浮視窗 ─────────────
 
+    private var panel: LinearLayout? = null
+    private var mini: TextView? = null
+
+    /** 執行中：只留一顆小 ✕（點了停止）；停止時：完整面板 */
     private fun updateOverlay(s: String) {
+        lastStatus = s
         btn?.post {
-            btn?.text = if (isRunning) "■ 停止" else "▶ 開始"
-            btn?.setBackgroundColor(if (isRunning) Color.parseColor("#D32F2F") else Color.parseColor("#2E7D32"))
+            val running = isRunning
+            btn?.text = if (running) "■ 停止" else "▶ 開始"
+            btn?.setBackgroundColor(if (running) Color.parseColor("#D32F2F") else Color.parseColor("#2E7D32"))
             statusView?.text = s
+            panel?.visibility = if (running) android.view.View.GONE else android.view.View.VISIBLE
+            mini?.visibility = if (running) android.view.View.VISIBLE else android.view.View.GONE
         }
+    }
+
+    private fun savePos(x: Int, y: Int) {
+        getSharedPreferences("overlay", 0).edit().putInt("x", x).putInt("y", y).apply()
     }
 
     private fun showOverlay() {
         if (overlay != null) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val dp = resources.displayMetrics.density
-        val layout = LinearLayout(this).apply {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val pnl = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#B3000000"))
             setPadding((6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
+        }
+        // 執行中只顯示的小 ✕（半透明紅色圓形）
+        val mn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.parseColor("#B3D32F2F"))
+            }
+            visibility = android.view.View.GONE
         }
         val b = Button(this).apply {
             text = "▶ 開始"
@@ -353,8 +383,10 @@ class AutoService : AccessibilityService(), Env {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(b, LinearLayout.LayoutParams((100 * dp).toInt(), (40 * dp).toInt()))
         row.addView(close, LinearLayout.LayoutParams((40 * dp).toInt(), (40 * dp).toInt()).apply { leftMargin = (4 * dp).toInt() })
-        layout.addView(row)
-        layout.addView(t)
+        pnl.addView(row)
+        pnl.addView(t)
+        layout.addView(pnl)
+        layout.addView(mn, LinearLayout.LayoutParams((36 * dp).toInt(), (36 * dp).toInt()))
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -362,8 +394,9 @@ class AutoService : AccessibilityService(), Env {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (8 * dp).toInt()
-            y = (220 * dp).toInt()
+            val pref = getSharedPreferences("overlay", 0)
+            x = pref.getInt("x", (8 * dp).toInt())
+            y = pref.getInt("y", (220 * dp).toInt())
         }
         // 拖曳文字區移動懸浮視窗
         var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
@@ -374,18 +407,36 @@ class AutoService : AccessibilityService(), Env {
                     lp.x = sx + (e.rawX - tx).toInt(); lp.y = sy + (e.rawY - ty).toInt()
                     try { wm.updateViewLayout(layout, lp) } catch (_: Exception) {}
                 }
+                MotionEvent.ACTION_UP -> savePos(lp.x, lp.y)
+            }
+            true
+        }
+        // 小 ✕：拖曳移動、輕點停止
+        var mx = 0; var my = 0; var mtx = 0f; var mty = 0f; var moved = false
+        mn.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { mx = lp.x; my = lp.y; mtx = e.rawX; mty = e.rawY; moved = false }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - mtx; val dy = e.rawY - mty
+                    if (kotlin.math.abs(dx) > 10 * dp || kotlin.math.abs(dy) > 10 * dp) moved = true
+                    if (moved) {
+                        lp.x = mx + dx.toInt(); lp.y = my + dy.toInt()
+                        try { wm.updateViewLayout(layout, lp) } catch (_: Exception) {}
+                    }
+                }
+                MotionEvent.ACTION_UP -> if (moved) savePos(lp.x, lp.y) else stopLoop()
             }
             true
         }
         try {
             wm.addView(layout, lp)
-            overlay = layout; btn = b; statusView = t
+            overlay = layout; btn = b; statusView = t; panel = pnl; mini = mn
         } catch (_: Exception) {}
     }
 
     private fun removeOverlay() {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         overlay?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        overlay = null; btn = null; statusView = null
+        overlay = null; btn = null; statusView = null; panel = null; mini = null
     }
 }

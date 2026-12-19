@@ -120,6 +120,7 @@ class MainActivity : Activity() {
                    （HyperOS 若顯示「受限設定」：設定→應用程式→遊戲自動→右上角⋮→允許受限設定，再回來開啟）
                 2. 打開支援的遊戲，左側會自動出現懸浮按鈕「▶ 開始 ✕」，拖曳下方文字可移動位置。
                 3. 按「▶ 開始」。程式會依前景遊戲自動切換對應模組。
+                   開始後浮球縮成一顆小紅色 ✕：輕點＝停止，按住拖曳＝移動位置（會記住）。
 
                 懸浮按鈕：
                 • 只在支援的遊戲裡出現，離開遊戲自動隱藏（執行中會自動停止；看廣告跳到商店時不受影響）
@@ -151,7 +152,7 @@ class MainActivity : Activity() {
         val svc = AutoService.instance
         statusTv.text = when {
             !isServiceEnabled() || svc == null -> "狀態：❌ 無障礙服務未啟用"
-            svc.isRunning -> "狀態：✅ 執行中"
+            svc.isRunning -> "狀態：✅ 執行中\n${svc.lastStatus}"
             else -> "狀態：⏸ 服務已啟用，尚未開始"
         }
         startBtn.isEnabled = svc != null
