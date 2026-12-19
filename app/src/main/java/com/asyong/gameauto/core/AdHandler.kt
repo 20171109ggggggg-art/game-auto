@@ -32,7 +32,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         private val CORNER_TPLS = listOf(
             Triple("右上 »", Tpl("common/tpl/skip_dark_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.10f)), TH_CORNER),
             Triple("右上 ✕", Tpl("common/tpl/x_dark_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.10f)), TH_CORNER),
-            Triple("右上圓形 ✕", Tpl("common/tpl/x_circle_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
+            Triple("右上圓形 ✕", Tpl("common/tpl/x_circle_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.80f),
             Triple("右上白色圓形 ▷|", Tpl("common/tpl/skip_circle_tr", 1159f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
             Triple("右上淺色圓形 ✕", Tpl("common/tpl/x_light_circle_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
             Triple("右上細線 ✕", Tpl("common/tpl/x_thin_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.80f),
@@ -44,7 +44,8 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
 
         private val CLOSE_WORDS = setOf(
             "close", "close ad", "close advertisement", "dismiss", "skip", "skip ad", "skip video", "skip ads",
-            "關閉", "关闭", "關閉廣告", "关闭广告", "跳過", "跳过", "跳過廣告", "跳过广告",
+            "關閉", "关闭", "關閉廣告", "关闭广告", "廣告關閉", "广告关闭", "跳過", "跳过", "跳過廣告", "跳过广告",
+            "default_close", "close_button", "btn_close", "ad_close",
             "×", "✕", "✖", "x", "╳"
         )
         private val WAIT_RE = Regex(
@@ -221,7 +222,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             val name = env.log.shot(scr.bmp, "ad_after_countdown")
             env.log.text("ad_after_countdown_nodes", "截圖：$name\n\n${nodes.dump}")
         }
-        val hit = nodes.closeHit?.takeIf { !isDead(it.second.centerX(), it.second.centerY()) }
+        val hit = nodes.closes.firstOrNull { !isDead(it.second.centerX(), it.second.centerY()) }
         if (hit != null) {
             val r = hit.second
             env.log.line("  點擊廣告按鈕「${hit.first}」於 (${r.centerX()},${r.centerY()})（${sec}s）")
@@ -321,16 +322,19 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     } catch (e: Exception) { false }
 
     private class NodeScan(
-        val waitText: String?, val closeHit: Pair<String, Rect>?, val summary: String, val dump: String,
+        val waitText: String?,
+        /** 所有關閉候選，已依「越靠畫面上方越優先」排序 */
+        val closes: List<Pair<String, Rect>>,
+        val summary: String, val dump: String,
         /** 「Close Ad? You will lose your reward」對話框的 RESUME 鈕 */
         val resume: Rect?,
     )
 
     private fun scanNodes(): NodeScan {
         var waitText: String? = null
-        var close: Pair<String, Rect>? = null
         var granted: Rect? = null
         var idClose: Pair<String, Rect>? = null
+        val textCloses = ArrayList<Pair<String, Rect>>()
         var svgClose: Pair<String, Rect>? = null
         var loseDialog = false
         var resumeRect: Rect? = null
@@ -369,9 +373,9 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                         if (low.contains("reward granted") || low.contains("獎勵已發放")) granted = Rect(r)
                         if (low.contains("lose your reward") || low == "close ad?" || low.contains("失去獎勵")) loseDialog = true
                         if (resumeRect == null && (low == "resume" || low == "繼續" || low == "继续" || low == "繼續觀看" || low == "continue watching")) resumeRect = Rect(r)
-                        if (close == null && !low.endsWith("?") && !low.endsWith("？") && (low in CLOSE_WORDS || low.startsWith("close ") || low.endsWith(" close")
-                                    || low.startsWith("skip ad") || low.startsWith("skip "))) {
-                            close = s to Rect(r)
+                        if (!low.endsWith("?") && !low.endsWith("？") && (low in CLOSE_WORDS || low.startsWith("close ") || low.endsWith(" close")
+                                    || low.startsWith("skip ad") || low.startsWith("skip ") || low.endsWith("_close"))) {
+                            textCloses.add(s to Rect(r))
                         }
                     }
                     // 文字其實是 SVG 圖示的按鈕（例：IAInterstitial 結束畫面右上 ✕）→ 解碼看是不是「關閉」圖示
@@ -389,12 +393,16 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                 for (i in node.childCount - 1 downTo 0) node.getChild(i)?.let { stack.add(it to depth + 1) }
             }
         }
-        if (close == null && svgClose != null) close = svgClose
-        if (close == null && idClose != null) close = idClose
+        // 候選排序：越靠畫面上方越優先（真正的關閉鈕幾乎都在最上方；廣告圖裡的假 ✕ 常在中間）
+        val all = ArrayList<Pair<String, Rect>>()
+        all.addAll(textCloses)
+        svgClose?.let { all.add(it) }
+        idClose?.let { all.add(it) }
         val gr = granted
-        if (close == null && gr != null) {
-            close = "Reward granted ✕" to Rect(gr.right + gr.height() / 2, gr.top, gr.right + gr.height() * 2, gr.bottom)
+        if (all.isEmpty() && gr != null) {
+            all.add("Reward granted ✕" to Rect(gr.right + gr.height() / 2, gr.top, gr.right + gr.height() * 2, gr.bottom))
         }
-        return NodeScan(waitText, close, texts.joinToString(" | "), dump.toString(), if (loseDialog) resumeRect else null)
+        all.sortBy { it.second.centerY() }
+        return NodeScan(waitText, all, texts.joinToString(" | "), dump.toString(), if (loseDialog) resumeRect else null)
     }
 }
