@@ -60,7 +60,11 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         private const val AL_REVEAL_EVERY_MS = 10_000L
         private const val AL_REVEAL_AFTER_MS = 30_000L
 
-        private val REWARD_X = Tpl("common/tpl/reward_granted_x", 1159f, floatArrayOf(0.55f, 0.0f, 1.0f, 0.15f))
+        /** 「Reward granted ✕」：模板＋✕ 在模板中心往右幾倍寬（舊手機版、新手機 Google 拼圖廣告版） */
+        private val REWARD_XS = listOf(
+            Tpl("common/tpl/reward_granted_x", 1159f, floatArrayOf(0.55f, 0.0f, 1.0f, 0.15f)) to 0.40f,
+            Tpl("common/tpl/reward_granted_x2", 720f, floatArrayOf(0.50f, 0.0f, 1.0f, 0.15f)) to 0.414f,
+        )
 
         /** 右上角深色方框按鈕（» 跳過、✕ 關閉），點中心 */
         private const val TH_CORNER = 0.85f
@@ -389,7 +393,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                     waitText = null
                 }
                 // 以畫面為準：截圖已經看到「Reward granted ✕」
-                now - waitTextSince > 4_000 && scr.find("reward_granted_x", REWARD_X).score >= TH_REWARD_X -> {
+                now - waitTextSince > 4_000 && findRewardX(scr).first >= TH_REWARD_X -> {
                     if (!grantedLogged) {
                         grantedLogged = true
                         env.log.line("  元件還顯示倒數「$waitText」，但畫面已出現「Reward granted ✕」，以畫面為準（${sec}s）")
@@ -458,15 +462,14 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         }
 
         (env as? AutoService)?.step = "比對 Reward granted ✕"
-        val rx = scr.find("reward_granted_x", REWARD_X)
-        val rxX = rx.cx + (rx.w * 0.40f).toInt()   // ✕ 在模板右端約 0.92 處
-        if (rx.score >= TH_REWARD_X && !isCooling(spotKey("tpl", rxX, rx.cy), now)) {
-            if (!confirmTap(spotKey("tpl", rxX, rx.cy), "Reward granted ✕", rx.score >= TH_INSTANT)) return
+        val (rxScore, rxX, rxY) = findRewardX(scr)
+        if (rxScore >= TH_REWARD_X && !isCooling(spotKey("tpl", rxX, rxY), now)) {
+            if (!confirmTap(spotKey("tpl", rxX, rxY), "Reward granted ✕", rxScore >= TH_INSTANT)) return
             val x = rxX
-            env.log.line("  偵測到「Reward granted ✕」（${"%.2f".format(rx.score)}），點 ✕ 於 ($x,${rx.cy})（${sec}s）")
-            markedShot(scr.bmp, "ad_click_reward_x", x, rx.cy)
-            env.tap(x, rx.cy)
-            if (noteTap(spotKey("tpl", x, rx.cy), "Reward granted ✕", x, rx.cy, now)) { lastProgress = now; stallStep = 0 }
+            env.log.line("  偵測到「Reward granted ✕」（${"%.2f".format(rxScore)}），點 ✕ 於 ($x,$rxY)（${sec}s）")
+            markedShot(scr.bmp, "ad_click_reward_x", x, rxY)
+            env.tap(x, rxY)
+            if (noteTap(spotKey("tpl", x, rxY), "Reward granted ✕", x, rxY, now)) { lastProgress = now; stallStep = 0 }
             delay(1500)
             return
         }
@@ -526,7 +529,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         if (now - lastDump > 15_000) {
             lastDump = now
             unknownDumps++
-            env.log.line("  未辨識的廣告畫面（$pkg，${sec}s，廣告商=$sdk，RewardX=${"%.2f".format(rx.score)}，右上角=${"%.2f".format(bestCorner)}，畫面靜止 ${(now - staticSince) / 1000}s，距上次進展 ${(now - lastProgress) / 1000}s）：元件文字＝${nodes.summary.take(160)}")
+            env.log.line("  未辨識的廣告畫面（$pkg，${sec}s，廣告商=$sdk，RewardX=${"%.2f".format(rxScore)}，右上角=${"%.2f".format(bestCorner)}，畫面靜止 ${(now - staticSince) / 1000}s，距上次進展 ${(now - lastProgress) / 1000}s）：元件文字＝${nodes.summary.take(160)}")
             val name = env.log.shot(scr.bmp, "ad_unknown")
             env.log.text("ad_unknown_nodes", "截圖：$name\n套件：$pkg\n\n${nodes.dump}")
         }
@@ -538,11 +541,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         if (now - staticSince >= 45_000 && noCountdown) {
             env.log.line("  畫面靜止 ${(now - staticSince) / 1000} 秒，點四角常見關閉位置（${sec}s）")
             env.log.shot(scr.bmp, "ad_static")
-            val w = scr.fullW; val h = scr.fullH
-            for ((fx, fy) in listOf(0.93f to 0.065f, 0.07f to 0.065f, 0.93f to 0.078f, 0.07f to 0.078f)) {
-                env.tap((w * fx).toInt(), (h * fy).toInt())
-                delay(900)
-            }
+            tapCornersUntilLeft(scr, listOf(0.93f to 0.065f, 0.07f to 0.065f, 0.93f to 0.078f, 0.07f to 0.078f), sec)
             staticSince = now
             return
         }
@@ -560,9 +559,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             }
             stallStep == 1 && now - stallAt > STALL_STEP_MS -> {
                 env.log.line("  保底 2/3：點右上、左上角常見關閉位置")
-                env.tap((scr.fullW * 0.93f).toInt(), (scr.fullH * 0.065f).toInt())
-                delay(1200)
-                env.tap((scr.fullW * 0.07f).toInt(), (scr.fullH * 0.065f).toInt())
+                tapCornersUntilLeft(scr, listOf(0.93f to 0.065f, 0.07f to 0.065f), sec)
                 stallStep = 2; stallAt = now
             }
             stallStep == 2 && now - stallAt > STALL_STEP_MS -> {
@@ -592,6 +589,36 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         }
         lastSig = sig
         return changed
+    }
+
+    /** 最高分的「Reward granted ✕」：回傳（分數, ✕的x, ✕的y） */
+    private fun findRewardX(scr: Matcher.Screen): Triple<Float, Int, Int> {
+        var best = Triple(0f, 0, 0)
+        for ((i, pair) in REWARD_XS.withIndex()) {
+            val (t, off) = pair
+            val h = scr.find("reward_granted_x$i", t)
+            if (h.score > best.first) best = Triple(h.score, h.cx + (h.w * off).toInt(), h.cy)
+        }
+        return best
+    }
+
+    /**
+     * 依序點角落，每點一下就確認還在不在廣告：已經回到遊戲（只剩 Game view）就停，
+     * 不然剩下的角落會點到遊戲本身的按鈕（例：左上齒輪＝設定）
+     */
+    private suspend fun tapCornersUntilLeft(scr: Matcher.Screen, pts: List<Pair<Float, Float>>, sec: Long) {
+        val w = scr.fullW; val h = scr.fullH
+        for ((i, p) in pts.withIndex()) {
+            val x = (w * p.first).toInt(); val y = (h * p.second).toInt()
+            env.tap(x, y)
+            tapHistory.add("${sec}s 角落($x,$y)")
+            delay(1200)
+            val left = try { isOnlyGameView(scanNodes().summary) } catch (e: Exception) { false }
+            if (left) {
+                env.log.line("  點角落 ($x,$y) 後已回到遊戲，停止點其他角落（第 ${i + 1}/${pts.size} 點）")
+                return
+            }
+        }
     }
 
     private fun bringToFront(pkg: String) {
