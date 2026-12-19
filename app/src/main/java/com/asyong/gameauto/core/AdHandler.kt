@@ -38,6 +38,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             Triple("右上細線 ✕", Tpl("common/tpl/x_thin_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.80f),
             Triple("右上 ›", Tpl("common/tpl/chevron_tr", 1220f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
             Triple("右上 »（細）", Tpl("common/tpl/dbl_chevron_tr", 1220f, floatArrayOf(0.60f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
+            Triple("左上細線 ✕", Tpl("common/tpl/x_thin_tl", 720f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), 0.90f),
             Triple("左上 ✕", Tpl("common/tpl/x_coin_tl", 1220f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), TH_CORNER),
         )
 
@@ -76,6 +77,23 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     /** 最後一次看到倒數文字的時間；左上角 ✕ 很容易是倒數膠囊裡的 ✕，要很確定倒數結束才點 */
     private var lastCountdownAt = 0L
     private var adSeenAt = 0L
+    /** 同一個位置點了 3 次畫面都沒變 → 列為無效位置，這則廣告不再點它，也不算「有進展」 */
+    private val deadSpots = HashSet<Long>()
+    private var lastTapKey = Long.MIN_VALUE
+    private var sameTapCount = 0
+    private fun spotKey(x: Int, y: Int): Long = ((x / 40).toLong() shl 32) or (y / 40).toLong()
+    private fun isDead(x: Int, y: Int) = spotKey(x, y) in deadSpots
+    /** 記錄一次點擊；回傳 true 表示這次算有進展（不是重複點同一個沒反應的位置） */
+    private fun noteTap(x: Int, y: Int, label: String): Boolean {
+        val k = spotKey(x, y)
+        if (k == lastTapKey) sameTapCount++ else { lastTapKey = k; sameTapCount = 1 }
+        if (sameTapCount >= 3) {
+            deadSpots.add(k)
+            env.log.line("  「$label」(${x},${y}) 已連點 3 次沒有反應，這則廣告不再點這個位置")
+            return false
+        }
+        return true
+    }
     // 倒數文字停住偵測：同一段倒數文字超過 STALE_MS 沒變，視為倒數已結束（有些廣告會殘留「1s」）
     private var waitTextSeen: String? = null
     private var waitTextSince = 0L
@@ -96,6 +114,9 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         adSeen = false
         leftGameTicks = 0
         lastCountdownAt = 0
+        deadSpots.clear()
+        lastTapKey = Long.MIN_VALUE
+        sameTapCount = 0
         env.log.line("▶ 進入廣告處理：$reason")
         env.status("廣告處理中…")
     }
@@ -200,27 +221,26 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             val name = env.log.shot(scr.bmp, "ad_after_countdown")
             env.log.text("ad_after_countdown_nodes", "截圖：$name\n\n${nodes.dump}")
         }
-        val hit = nodes.closeHit
+        val hit = nodes.closeHit?.takeIf { !isDead(it.second.centerX(), it.second.centerY()) }
         if (hit != null) {
             val r = hit.second
             env.log.line("  點擊廣告按鈕「${hit.first}」於 (${r.centerX()},${r.centerY()})（${sec}s）")
             env.log.shot(scr.bmp, "ad_click_node")
             env.tap(r.centerX(), r.centerY())
-            lastProgress = now
-            stallStep = 0
+            if (noteTap(r.centerX(), r.centerY(), hit.first)) { lastProgress = now; stallStep = 0 }
             delay(1500)
             return
         }
 
         (env as? AutoService)?.step = "比對 Reward granted ✕"
         val rx = scr.find("reward_granted_x", REWARD_X)
-        if (rx.score >= TH_REWARD_X) {
-            val x = rx.cx + (rx.w * 0.40f).toInt()   // ✕ 在模板右端約 0.92 處
+        val rxX = rx.cx + (rx.w * 0.40f).toInt()   // ✕ 在模板右端約 0.92 處
+        if (rx.score >= TH_REWARD_X && !isDead(rxX, rx.cy)) {
+            val x = rxX
             env.log.line("  偵測到「Reward granted ✕」（${"%.2f".format(rx.score)}），點 ✕ 於 ($x,${rx.cy})（${sec}s）")
             env.log.shot(scr.bmp, "ad_click_reward_x")
             env.tap(x, rx.cy)
-            lastProgress = now
-            stallStep = 0
+            if (noteTap(x, rx.cy, "Reward granted ✕")) { lastProgress = now; stallStep = 0 }
             delay(1500)
             return
         }
@@ -236,12 +256,11 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                 val sinceCountdown = now - lastCountdownAt
                 if (sinceSeen < 45_000 || (lastCountdownAt > 0 && sinceCountdown < 15_000)) continue
             }
-            if (h.score >= th) {
+            if (h.score >= th && !isDead(h.cx, h.cy)) {
                 env.log.line("  偵測到「$label」（${"%.2f".format(h.score)}），點擊於 (${h.cx},${h.cy})（${sec}s）")
                 env.log.shot(scr.bmp, "ad_click_corner")
                 env.tap(h.cx, h.cy)
-                lastProgress = now
-                stallStep = 0
+                if (noteTap(h.cx, h.cy, label)) { lastProgress = now; stallStep = 0 }
                 delay(1500)
                 return
             }
