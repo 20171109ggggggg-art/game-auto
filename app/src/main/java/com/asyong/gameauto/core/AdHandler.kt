@@ -80,6 +80,11 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             Triple("右上 »（細）", Tpl("common/tpl/dbl_chevron_tr", 1220f, floatArrayOf(0.60f, 0.0f, 1.0f, 0.12f)), TH_CORNER),
             Triple("左上細線 ✕", Tpl("common/tpl/x_thin_tl", 720f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), 0.90f),
             Triple("左上 ✕", Tpl("common/tpl/x_coin_tl", 1220f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), TH_CORNER),
+            // v1.034：新手機（720 寬）上沒抓到的幾種
+            Triple("右上白底紅 ✕", Tpl("common/tpl/x_red_square_tr", 720f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.85f),
+            Triple("右上方框 »", Tpl("common/tpl/dbl_chevron_box_tr", 720f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.90f),
+            Triple("右上白圓 ▷|", Tpl("common/tpl/skip_circle_white_tr", 720f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.85f),
+            Triple("左上 Google ✕", Tpl("common/tpl/x_google_tl", 720f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), 0.88f),
         )
 
         private val CLOSE_WORDS = setOf(
