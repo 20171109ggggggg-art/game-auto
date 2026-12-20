@@ -64,7 +64,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         private const val PANGLE_SKIP_TH = 0.75f
         private const val PANGLE_SKIP_EVERY_MS = 10_000L
         /** Unity 試玩廣告：放著不動會一直停在試玩畫面，60 秒沒進展就點一次角落把結尾頁叫出來 */
-        private const val UNITY_NUDGE_MS = 60_000L
+        private const val UNITY_NUDGE_MS = 90_000L
 
         /** 「Reward granted ✕」：模板＋✕ 在模板中心往右幾倍寬（舊手機版、新手機 Google 拼圖廣告版） */
         private val REWARD_XS = listOf(
@@ -554,7 +554,22 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             }
         }
 
-        // Unity 試玩：60 秒沒進展就點一次角落（點到就會跳結尾頁，結尾頁的 ✕ 由模板處理）
+        // Unity 試玩：右上角很淡的白色 ▷|（跳過），出現就點
+        if (sdk == "Unity") {
+            val sk = findUnitySkip(scr.bmp)
+            if (sk != null && !isCooling(spotKey("tpl", sk.first, sk.second), now)) {
+                val key = spotKey("tpl", sk.first, sk.second)
+                if (!confirmTap(key, "Unity ▷|", false)) return
+                env.log.line("  偵測到 Unity 右上 ▷|（白色像素 ${sk.third}），點擊於 (${sk.first},${sk.second})（${sec}s）")
+                markedShot(scr.bmp, "ad_unity_skip", sk.first, sk.second)
+                env.tap(sk.first, sk.second)
+                if (noteTap(key, "Unity ▷|", sk.first, sk.second, now)) { lastProgress = now; stallStep = 0 }
+                delay(800)
+                return
+            }
+        }
+
+        // Unity 試玩：90 秒沒進展就點一次角落（點到就會跳結尾頁，結尾頁的 ✕ 由模板處理）
         if (sdk == "Unity" && !unityNudged && now - adSeenAt >= UNITY_NUDGE_MS && now - lastProgress >= UNITY_NUDGE_MS) {
             unityNudged = true
             env.log.line("  Unity 試玩廣告 ${(now - lastProgress) / 1000} 秒沒進展，點角落叫出結尾頁（${sec}s）")
@@ -639,6 +654,59 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         }
         lastSig = sig
         return changed
+    }
+
+    /**
+     * Unity 試玩廣告右上角的 ▷|：白色三角形＋直槓，疊在半透明灰圈上，模板比對太小太淡抓不到，
+     * 改成直接數白色像素：範圍 x 88.5%~95%、y 5%~8%，白點組成 18×18 左右的方塊、右邊是一條直槓、中間有空隙
+     * 回傳（x, y, 白點數）
+     */
+    private fun findUnitySkip(bmp: android.graphics.Bitmap): Triple<Int, Int, Int>? {
+        val w = bmp.width; val h = bmp.height
+        val x0 = (w * 0.885f).toInt(); val x1 = (w * 0.95f).toInt()
+        val y0 = (h * 0.05f).toInt(); val y1 = (h * 0.08f).toInt()
+        val rw = x1 - x0; val rh = y1 - y0
+        if (rw <= 0 || rh <= 0) return null
+        val px = IntArray(rw * rh)
+        bmp.getPixels(px, 0, rw, x0, y0, rw, rh)
+        val white = BooleanArray(px.size)
+        var n = 0; var minX = rw; var maxX = -1; var minY = rh; var maxY = -1
+        for (i in px.indices) {
+            val c = px[i]
+            val r = (c shr 16) and 0xff; val g = (c shr 8) and 0xff; val b = c and 0xff
+            val mn = minOf(r, g, b); val mx = maxOf(r, g, b)
+            if (mn >= 210 && mx - mn <= 30) {
+                white[i] = true; n++
+                val x = i % rw; val y = i / rw
+                if (x < minX) minX = x; if (x > maxX) maxX = x
+                if (y < minY) minY = y; if (y > maxY) maxY = y
+            }
+        }
+        val s = w / 720f
+        if (n < 60 * s * s || n > 400 * s * s) return null
+        val bw = maxX - minX + 1; val bh = maxY - minY + 1
+        if (bw < 8 * s || bw > 30 * s || bh < 8 * s || bh > 30 * s) return null
+        // 右邊 4 欄要有一條直槓
+        var rightRows = 0
+        for (y in minY..maxY) {
+            var any = false
+            for (x in maxOf(minX, maxX - 3)..maxX) if (white[y * rw + x]) { any = true; break }
+            if (any) rightRows++
+        }
+        if (rightRows < 0.6f * bh) return null
+        // 左半邊要有三角形
+        var left = 0
+        for (y in minY..maxY) for (x in minX until minX + bw / 2) if (white[y * rw + x]) left++
+        if (left < 15 * s * s) return null
+        // 三角形跟直槓中間要有空白欄
+        var gap = false
+        for (x in minX..maxX) {
+            var any = false
+            for (y in minY..maxY) if (white[y * rw + x]) { any = true; break }
+            if (!any) { gap = true; break }
+        }
+        if (!gap) return null
+        return Triple(x0 + (minX + maxX) / 2, y0 + (minY + maxY) / 2, n)
     }
 
     /** 最高分的「Reward granted ✕」：回傳（分數, ✕的x, ✕的y） */
