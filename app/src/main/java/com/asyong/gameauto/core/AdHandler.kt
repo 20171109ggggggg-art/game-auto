@@ -59,6 +59,12 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         /** AppLovin：關閉鈕會淡出，點一下左上角把它叫出來（模擬器版經驗位置，換算成比例） */
         private const val AL_REVEAL_EVERY_MS = 10_000L
         private const val AL_REVEAL_AFTER_MS = 30_000L
+        /** Pangle 短劇廣告：倒數（約 30 秒）跑完後要點左上的 » 才會往下走到可關閉的畫面 */
+        private val PANGLE_SKIP = Tpl("common/tpl/skip_pangle_tl", 720f, floatArrayOf(0.0f, 0.0f, 0.45f, 0.15f))
+        private const val PANGLE_SKIP_TH = 0.75f
+        private const val PANGLE_SKIP_EVERY_MS = 10_000L
+        /** Unity 試玩廣告：放著不動會一直停在試玩畫面，60 秒沒進展就點一次角落把結尾頁叫出來 */
+        private const val UNITY_NUDGE_MS = 60_000L
 
         /** 「Reward granted ✕」：模板＋✕ 在模板中心往右幾倍寬（舊手機版、新手機 Google 拼圖廣告版） */
         private val REWARD_XS = listOf(
@@ -85,6 +91,8 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             Triple("右上方框 »", Tpl("common/tpl/dbl_chevron_box_tr", 720f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.90f),
             Triple("右上白圓 ▷|", Tpl("common/tpl/skip_circle_white_tr", 720f, floatArrayOf(0.75f, 0.0f, 1.0f, 0.12f)), 0.85f),
             Triple("左上 Google ✕", Tpl("common/tpl/x_google_tl", 720f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), 0.88f),
+            // v1.035：InMobi 左上灰圈 ⊗（倒數完數字變成 ✕，元件只剩一個 "0"）
+            Triple("左上 InMobi ⊗", Tpl("common/tpl/x_inmobi_tl", 720f, floatArrayOf(0.0f, 0.0f, 0.25f, 0.12f)), 0.85f),
         )
 
         private val CLOSE_WORDS = setOf(
@@ -182,6 +190,9 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     /** 連續兩輪確認：上一輪看到、還沒點的按鈕 */
     private var pendingKey = ""
     private var lastReveal = 0L
+    private var pangleTaps = 0
+    private var lastPangleTap = 0L
+    private var unityNudged = false
     /** 倒數文字上次變化以來，畫面有變化的輪數（判斷元件文字凍結） */
     private var changedTicksSinceText = 0
     private var frozenLogged = false
@@ -250,6 +261,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         lastPkgSeen = null
         tapHistory.clear(); unknownDumps = 0
         sdk = "未知"; pendingKey = ""; lastReveal = 0
+        pangleTaps = 0; lastPangleTap = 0; unityNudged = false
         changedTicksSinceText = 0; frozenLogged = false
         env.log.line("▶ 進入廣告處理：$reason")
         env.status("廣告處理中…")
@@ -525,6 +537,31 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         }
 
         pendingKey = ""
+
+        // Pangle：倒數結束（或廣告出現 40 秒後都沒倒數）還找不到關閉鈕 → 點左上的 »，每 10 秒一次、最多 3 次
+        val countdownDone = if (lastCountdownAt != 0L) now - lastCountdownAt >= 5_000 else now - adSeenAt >= 40_000
+        if (sdk == "Pangle" && countdownDone && pangleTaps < 3 && now - lastPangleTap >= PANGLE_SKIP_EVERY_MS) {
+            val h = scr.find("skip_pangle_tl", PANGLE_SKIP)
+            if (h.score >= PANGLE_SKIP_TH) {
+                pangleTaps++; lastPangleTap = now
+                env.log.line("  Pangle：倒數已結束，點左上 »（${"%.2f".format(h.score)}）於 (${h.cx},${h.cy})，第 $pangleTaps 次（${sec}s）")
+                markedShot(scr.bmp, "ad_pangle_skip", h.cx, h.cy)
+                env.tap(h.cx, h.cy)
+                tapHistory.add("${sec}s Pangle»(${h.cx},${h.cy})")
+                lastProgress = now; stallStep = 0
+                delay(800)
+                return
+            }
+        }
+
+        // Unity 試玩：60 秒沒進展就點一次角落（點到就會跳結尾頁，結尾頁的 ✕ 由模板處理）
+        if (sdk == "Unity" && !unityNudged && now - adSeenAt >= UNITY_NUDGE_MS && now - lastProgress >= UNITY_NUDGE_MS) {
+            unityNudged = true
+            env.log.line("  Unity 試玩廣告 ${(now - lastProgress) / 1000} 秒沒進展，點角落叫出結尾頁（${sec}s）")
+            markedShot(scr.bmp, "ad_unity_nudge", (scr.fullW * 0.93f).toInt(), (scr.fullH * 0.065f).toInt())
+            tapCornersUntilLeft(scr, listOf(0.93f to 0.065f, 0.07f to 0.065f), sec)
+            return
+        }
 
         // AppLovin：關閉鈕會淡出看不到，每 10 秒點一下左上角把它叫出來（沒在倒數、廣告出現 30 秒後）
         if (sdk == "AppLovin" && now - adSeenAt >= AL_REVEAL_AFTER_MS && now - lastReveal >= AL_REVEAL_EVERY_MS
