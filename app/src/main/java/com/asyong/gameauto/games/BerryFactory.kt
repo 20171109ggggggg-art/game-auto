@@ -27,12 +27,13 @@ object BerryFactory : GameModule() {
     private val WAREHOUSE = Tpl("berry/tpl/warehouse", REF, floatArrayOf(0.40f, 0.07f, 0.85f, 0.15f))
     private val ACCEPT_GREEN = Tpl("berry/tpl/accept_green", REF, floatArrayOf(0.35f, 0.88f, 0.80f, 0.99f))
     private val ACCEPT_AD = Tpl("berry/tpl/accept_ad", REF, floatArrayOf(0.35f, 0.88f, 0.80f, 0.99f))
-    private val GET_GREEN = Tpl("berry/tpl/get_green", REF, floatArrayOf(0.70f, 0.27f, 0.95f, 0.37f))
-    private val LOGI_ACCEPT = Tpl("berry/tpl/logistics_accept", REF, floatArrayOf(0.65f, 0.33f, 0.97f, 0.50f))
-    private val ASLEEP = Tpl("berry/tpl/forklift_asleep", REF, floatArrayOf(0.25f, 0.33f, 0.80f, 0.50f))
+    // v1.037：倉庫上方多了活動橫幅（Stage 2\\10 BerryVerse Logistics）時，下面整排會往下移約 140px，搜尋範圍往下放寬
+    private val GET_GREEN = Tpl("berry/tpl/get_green", REF, floatArrayOf(0.70f, 0.27f, 0.95f, 0.45f))
+    private val LOGI_ACCEPT = Tpl("berry/tpl/logistics_accept", REF, floatArrayOf(0.65f, 0.33f, 0.97f, 0.58f))
+    private val ASLEEP = Tpl("berry/tpl/forklift_asleep", REF, floatArrayOf(0.25f, 0.33f, 0.80f, 0.58f))
     private const val TH_ASLEEP = 0.72f
     /** 打瞌睡的頭像（右側）：浮球面板常蓋住左邊那行字，所以頭像也認 */
-    private val ASLEEP_FACE = Tpl("berry/tpl/forklift_face", 720f, floatArrayOf(0.70f, 0.30f, 0.97f, 0.50f))
+    private val ASLEEP_FACE = Tpl("berry/tpl/forklift_face", 720f, floatArrayOf(0.70f, 0.30f, 0.97f, 0.58f))
     /** 右下角 3 個訂單頭像，獎勵小圖示在頭像右下（1159 寬座標）；金幣＋鈔票圖示 = 金錢獎勵 */
     private val SLOT_AVATAR_Y = intArrayOf(2090, 2255, 2420)
     private const val SLOT_AVATAR_X = 998
@@ -80,7 +81,7 @@ object BerryFactory : GameModule() {
     private val MAIN_WAREHOUSE = Tpl("berry/tpl/main_warehouse", REF, floatArrayOf(0.60f, 0.88f, 0.90f, 1.0f))
     private val OFFICE_TITLE = Tpl("berry/tpl/office_title", REF, floatArrayOf(0.15f, 0.09f, 0.85f, 0.18f))
     private val OFFICE_BUILD = Tpl("berry/tpl/office_build", REF, floatArrayOf(0.15f, 0.60f, 0.85f, 0.73f))
-    private val AUTO_ORDER_OFF = Tpl("berry/tpl/auto_order_off", REF, floatArrayOf(0.65f, 0.47f, 0.92f, 0.56f))
+    private val AUTO_ORDER_OFF = Tpl("berry/tpl/auto_order_off", REF, floatArrayOf(0.65f, 0.47f, 0.92f, 0.62f))
     private var lastBuildAt = 0L
     private var lastAutoOnAt = 0L
     private var nBuild = 0
