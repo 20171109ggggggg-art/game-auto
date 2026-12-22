@@ -48,6 +48,8 @@ object Pack {
         val cooldownMs: Long,
         /** 每關最多幾次（0＝不限） */
         val maxPerLevel: Int,
+        /** 點了這個按鈕＝開始新的一關（每關次數歸零） */
+        val newLevel: Boolean,
     )
 
     private lateinit var dir: File
@@ -151,6 +153,7 @@ object Pack {
                 o.optString("color", ""),
                 o.optLong("cooldown_ms", 4000L),
                 o.optInt("max_per_level", 0),
+                o.optBoolean("new_level", false),
             )
         }
     } catch (e: Exception) { emptyList() }

@@ -1,27 +1,40 @@
 {
-  "version": 1,
+  "version": 2,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
-  "files": [],
+  "files": [
+    "screwout/tpl/start.png",
+    "screwout/tpl/xmas_x.png",
+    "screwout/tpl/revive_free.png",
+    "screwout/tpl/hammer.png",
+    "screwout/tpl/unlock_box.png"
+  ],
   "corner": [],
   "games": {
     "screwout": {
-      "rules": [],
+      "rules": [
+        {"name": "聖誕活動 ✕", "kind": "close", "path": "screwout/tpl/xmas_x", "ref": 1220, "region": [0.75, 0.08, 1.0, 0.24], "th": 0.92, "cooldown_ms": 3000},
+        {"name": "復活：免費看廣告", "kind": "ad", "path": "screwout/tpl/revive_free", "ref": 1220, "region": [0.40, 0.48, 0.95, 0.66], "th": 0.85, "cooldown_ms": 8000},
+        {"name": "開始", "kind": "tap", "path": "screwout/tpl/start", "ref": 1220, "region": [0.25, 0.72, 0.75, 0.90], "th": 0.80, "cooldown_ms": 5000, "new_level": true},
+        {"name": "解鎖盒子", "kind": "tap", "path": "screwout/tpl/unlock_box", "ref": 1220, "region": [0.50, 0.07, 1.0, 0.22], "th": 0.78, "cooldown_ms": 15000, "max_per_level": 2},
+        {"name": "關卡畫面", "kind": "level", "path": "screwout/tpl/hammer", "ref": 1220, "region": [0.35, 0.83, 0.65, 0.95], "th": 0.75}
+      ],
       "solver": {
         "enabled": false,
-        "area": [0.05, 0.30, 0.95, 0.85],
-        "trays": [],
-        "buffer": [0.05, 0.22, 0.95, 0.28],
+        "note": "待調整：盒子顏色含白色／咖啡色／灰色，現行以飽和度找螺絲的做法抓不到，需要改演算法",
+        "area": [0.0, 0.25, 1.0, 0.82],
+        "trays": [[0.05, 0.10, 0.22, 0.19], [0.29, 0.10, 0.46, 0.19], [0.53, 0.10, 0.70, 0.19], [0.78, 0.10, 0.95, 0.19]],
+        "buffer": [0.22, 0.205, 0.78, 0.235],
         "buffer_slots": 5,
         "min_free": 2,
-        "r_min": 0.012,
-        "r_max": 0.04,
+        "r_min": 0.010,
+        "r_max": 0.03,
         "sat_min": 0.45,
         "val_min": 0.35,
         "colors": {
           "red": [345, 12], "orange": [13, 35], "yellow": [36, 65], "green": [66, 160],
           "cyan": [161, 195], "blue": [196, 250], "purple": [251, 300], "pink": [301, 344]
         },
-        "swipe": [0.25, 0.60, 0.75, 0.60]
+        "swipe": [0.25, 0.55, 0.75, 0.55]
       }
     }
   }

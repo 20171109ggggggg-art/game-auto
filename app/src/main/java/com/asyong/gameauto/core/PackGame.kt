@@ -96,7 +96,7 @@ open class PackGame(
                 inc(when (kind) { "close" -> "關彈窗"; "ad" -> "看廣告"; else -> r.name })
                 if (kind == "ad") env.startAd(r.name)
                 // 過關／開始下一關：每關計數歸零
-                if (kind == "tap") newLevel()
+                if (r.newLevel) newLevel()
                 env.status("$what：${r.name}")
                 return
             }
