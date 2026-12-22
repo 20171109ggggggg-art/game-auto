@@ -41,7 +41,7 @@ class AutoService : AccessibilityService(), Env {
         private val AD_ACTIVITY_HINTS = listOf(
             ".ads.", "adactivity", "applovin", "unity3d", "mbridge", "mintegral", "ironsource", "vungle", "liftoff",
             "bytedance", "pangle", "inmobi", "fyber", "inneractive", "moloco", "bigo", "chartboost", "facebook.ads",
-            "audiencenetwork", "biglime", "bidmachine", "yandex", "adcolony", "tapjoy",
+            "audiencenetwork", "bidmachine", "yandex", "adcolony", "tapjoy",
         )
         @Volatile var instance: AutoService? = null
     }
