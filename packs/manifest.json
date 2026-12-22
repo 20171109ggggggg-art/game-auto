@@ -1,12 +1,11 @@
 {
-  "version": 4,
+  "version": 5,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "screwout/tpl/start.png",
     "screwout/tpl/xmas_x.png",
     "screwout/tpl/revive_free.png",
-    "screwout/tpl/hammer.png",
-    "screwout/tpl/unlock_box.png"
+    "screwout/tpl/hammer.png"
   ],
   "corner": [],
   "games": {
@@ -54,21 +53,6 @@
           "th": 0.8,
           "cooldown_ms": 5000,
           "new_level": true
-        },
-        {
-          "name": "解鎖盒子",
-          "kind": "tap",
-          "path": "screwout/tpl/unlock_box",
-          "ref": 1220,
-          "region": [
-            0.5,
-            0.07,
-            1.0,
-            0.22
-          ],
-          "th": 0.78,
-          "cooldown_ms": 15000,
-          "max_per_level": 2
         },
         {
           "name": "關卡畫面",
@@ -169,6 +153,11 @@
             166,
             153,
             125
+          ],
+          "lavender": [
+            143,
+            147,
+            236
           ]
         },
         "screw_dist": 30,
@@ -374,6 +363,23 @@
               80,
               64
             ]
+          ],
+          "lavender": [
+            [
+              115,
+              111,
+              225
+            ],
+            [
+              116,
+              113,
+              230
+            ],
+            [
+              113,
+              110,
+              219
+            ]
           ]
         },
         "area": [
@@ -469,7 +475,9 @@
           ]
         ],
         "swipe_ms": 450,
-        "rotate_every": 8
+        "rotate_every": 8,
+        "rotate_before_fill": 2,
+        "fill_buffer": true
       }
     }
   }

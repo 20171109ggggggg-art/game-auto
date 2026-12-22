@@ -110,7 +110,8 @@ object Pack {
             lastMessage = "範本包更新 v$old → v$rv（${files.length()} 個檔案）"
             true
         } catch (e: Exception) {
-            lastMessage = "範本包檢查失敗：${e.javaClass.simpleName} ${e.message ?: ""}"
+            lastMessage = "範本包檢查失敗（1 分鐘後重試）：${e.javaClass.simpleName} ${e.message ?: ""}"
+            lastCheck = now - CHECK_EVERY_MS + 60_000      // 失敗不要等 6 小時，1 分鐘後再試
             false
         }
     }

@@ -138,9 +138,21 @@ object ScrewOut : PackGame(
             return
         }
 
-        // 沒得點：旋轉模型；轉了 4 次還是沒有 → 卡關才用金幣道具；再不行就截圖等待
+        // 沒得點：先換方向轉幾次；還是沒有 → 隨便點一顆（放進暫放格）。
+        // 暫放格塞滿時遊戲會跳出「看廣告：多一個盒子＋清空暫放格」，由範本包的 ad 規則去點（使用者 2026-12-22 指定的玩法）
         if (now - lastProgressAt > 5_000) {
             val nDir = cfg.optJSONArray("swipes")?.length() ?: 0
+            val before = cfg.optInt("rotate_before_fill", 2)
+            val any = screws.filter { blocked[key(it)] == null }
+            if (rotations >= before && any.isNotEmpty() && cfg.optBoolean("fill_buffer", true)) {
+                val common = any.groupBy { it.color }.maxByOrNull { it.value.size }!!.value
+                val p2 = common.minByOrNull { it.y }!!
+                env.log.line("  沒有同色螺絲（盒子 $trayText），轉了 $rotations 次還是沒有 → 點 ${p2.color} (${p2.x},${p2.y}) 放進暫放格（塞滿會跳看廣告加盒子）")
+                env.tap(p2.x, p2.y)
+                lastTap = p2
+                inc("放暫放格")
+                return
+            }
             if (rotations < nDir.coerceAtLeast(4) && nDir > 0) {
                 rotations++
                 rotate(env, bmp, cfg, "找不到同色螺絲（盒子 $trayText；畫面 ${screws.size} 顆：${screws.groupBy { it.color }.map { "${it.key}${it.value.size}" }.joinToString(" ")}），第 $rotations 次")

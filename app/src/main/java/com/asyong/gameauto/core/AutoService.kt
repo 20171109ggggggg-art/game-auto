@@ -197,8 +197,9 @@ class AutoService : AccessibilityService(), Env {
     /** 背景檢查範本包（開始時、之後每 6 小時） */
     private fun checkPack(force: Boolean = false) {
         scope.launch(Dispatchers.IO) {
+            val before = Pack.lastMessage
             val updated = Pack.refreshIfDue(force)
-            if (updated || force) log.line(if (updated) "📦 ${Pack.lastMessage}" else "  ${Pack.lastMessage}")
+            if (updated || force || (Pack.lastMessage != before && Pack.lastMessage.contains("失敗"))) log.line(if (updated) "📦 ${Pack.lastMessage}" else "  ${Pack.lastMessage}")
         }
     }
 
