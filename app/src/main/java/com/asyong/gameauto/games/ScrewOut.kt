@@ -310,7 +310,29 @@ object ScrewOut : PackGame(
         val seen = BooleanArray(gw * gh)
         val stack = IntArray(gw * gh)
 
+        // 閉運算（先膨脹再侵蝕）：補起十字刻痕、反光造成的缺口，正面朝上的螺絲才不會碎成好幾塊
+        val cr = cfg.optInt("close_px", 0)
+        val tmp = BooleanArray(gw * gh)
+        fun morph(dilate: Boolean) {
+            // 水平
+            for (y in 0 until gh) {
+                val o = y * gw
+                for (x in 0 until gw) {
+                    var r = !dilate
+                    for (d in -cr..cr) { val xx = x + d; if (xx < 0 || xx >= gw) continue; if (dilate) { if (mask[o + xx]) { r = true; break } } else { if (!mask[o + xx]) { r = false; break } } }
+                    tmp[o + x] = r
+                }
+            }
+            // 垂直
+            for (x in 0 until gw) for (y in 0 until gh) {
+                var r = !dilate
+                for (d in -cr..cr) { val yy = y + d; if (yy < 0 || yy >= gh) continue; if (dilate) { if (tmp[yy * gw + x]) { r = true; break } } else { if (!tmp[yy * gw + x]) { r = false; break } } }
+                mask[y * gw + x] = r
+            }
+        }
+
         fun scan() {
+            if (cr > 0) { morph(true); morph(false) }
             java.util.Arrays.fill(seen, false)
             for (i in mask.indices) {
                 if (!mask[i] || seen[i]) continue

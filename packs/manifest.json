@@ -1,11 +1,13 @@
 {
-  "version": 5,
+  "version": 6,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "screwout/tpl/start.png",
     "screwout/tpl/xmas_x.png",
     "screwout/tpl/revive_free.png",
-    "screwout/tpl/hammer.png"
+    "screwout/tpl/hammer.png",
+    "screwout/tpl/revive_ad100.png",
+    "screwout/tpl/revive_coin190.png"
   ],
   "corner": [],
   "games": {
@@ -38,6 +40,37 @@
           ],
           "th": 0.85,
           "cooldown_ms": 8000
+        },
+        {
+          "name": "清暫放格：看廣告",
+          "kind": "ad",
+          "path": "screwout/tpl/revive_ad100",
+          "ref": 1159,
+          "region": [
+            0.48,
+            0.5,
+            0.92,
+            0.63
+          ],
+          "th": 0.85,
+          "cooldown_ms": 8000,
+          "max_per_level": 3
+        },
+        {
+          "name": "清暫放格：花190金幣",
+          "kind": "tap",
+          "path": "screwout/tpl/revive_coin190",
+          "ref": 1159,
+          "region": [
+            0.08,
+            0.5,
+            0.52,
+            0.63
+          ],
+          "th": 0.8,
+          "cooldown_ms": 8000,
+          "after": "清暫放格：看廣告",
+          "after_count": 3
         },
         {
           "name": "開始",
@@ -402,7 +435,7 @@
             0.36
           ]
         ],
-        "sat_min": 115,
+        "sat_min": 90,
         "sat_min_orange": 175,
         "r_min": 13,
         "r_max": 45,
@@ -477,7 +510,8 @@
         "swipe_ms": 450,
         "rotate_every": 8,
         "rotate_before_fill": 2,
-        "fill_buffer": true
+        "fill_buffer": true,
+        "close_px": 2
       }
     }
   }

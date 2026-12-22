@@ -58,6 +58,9 @@ object Pack {
         val maxPerLevel: Int,
         /** 點了這個按鈕＝開始新的一關（每關次數歸零） */
         val newLevel: Boolean,
+        /** 要等另一條規則這關已經點了 afterCount 次才可以點（例：看廣告 3 次都沒用才花金幣） */
+        val after: String,
+        val afterCount: Int,
     )
 
     private lateinit var dir: File
@@ -176,6 +179,8 @@ object Pack {
                 o.optLong("cooldown_ms", 4000L),
                 o.optInt("max_per_level", 0),
                 o.optBoolean("new_level", false),
+                o.optString("after", ""),
+                o.optInt("after_count", 0),
             )
         }
     } catch (e: Exception) { emptyList() }

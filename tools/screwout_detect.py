@@ -53,8 +53,12 @@ def find_screws(im, cfg):
     maxside = cfg.get('max_side', 105) * s / k
     satmin, sator = cfg.get('sat_min', 115), cfg.get('sat_min_orange', 175)
     found = []
+    cr = int(cfg.get('close_px', 0))
+    ker = np.ones((2 * cr + 1, 2 * cr + 1), np.uint8) if cr > 0 else None
     def scan(mask):
-        n, lab_, st, cen = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=4)
+        mask = mask.astype(np.uint8)
+        if ker is not None: mask = cv2.erode(cv2.dilate(mask, ker), ker)   # 補起十字刻痕造成的缺口
+        n, lab_, st, cen = cv2.connectedComponentsWithStats(mask, connectivity=4)
         for i in range(1, n):
             x, y, w, h, area = st[i]
             r = math.sqrt(area / math.pi)

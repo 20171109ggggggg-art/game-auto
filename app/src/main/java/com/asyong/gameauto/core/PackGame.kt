@@ -86,6 +86,7 @@ open class PackGame(
                 if (r.kind != kind) continue
                 if (now - (lastRuleTap[r.name] ?: 0) < r.cooldownMs) continue
                 if (r.maxPerLevel > 0 && (perLevel[r.name] ?: 0) >= r.maxPerLevel) continue
+                if (r.after.isNotEmpty() && (perLevel[r.after] ?: 0) < r.afterCount) continue
                 val h = ruleHit(scr, r) ?: continue
                 lastRuleTap[r.name] = now
                 perLevel[r.name] = (perLevel[r.name] ?: 0) + 1
