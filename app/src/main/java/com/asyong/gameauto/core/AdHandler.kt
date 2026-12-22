@@ -309,7 +309,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             if (lastPkgSeen != null) env.log.line("  前景切換：$lastPkgSeen → $pkg（${sec}s）")
             lastPkgSeen = pkg
         }
-        val foreignAd = pkg != g.pkg && (env as? AutoService)?.isForeignAdActivity(pkg) == true
+        val foreignAd = pkg != g.pkg && ((env as? AutoService)?.isForeignAdActivity(pkg) == true || env.isAdActivity(g.pkg))
         if (foreignAd && leftGameTicks == 0 && !foreignAdLogged) {
             foreignAdLogged = true
             env.log.line("  廣告在其他 App 裡播放（${(env as? AutoService)?.lastActivity}），照一般廣告處理")
