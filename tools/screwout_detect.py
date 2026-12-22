@@ -27,8 +27,16 @@ def tray_colors(im, cfg):
             px.append(im[yy0:yy1:2, x0:x1:2].reshape(-1, 3))
         p = np.vstack(px); b, g, r = [int(np.median(p[:, i])) for i in range(3)]
         mx, mn = max(r, g, b), min(r, g, b); sat = 0 if mx == 0 else 255 * (mx - mn) // mx
-        if sat < 40 and 121 <= mx <= 199: out.append(None); continue
-        out.append(nearest(lab((r, g, b)), fr, cfg.get('frame_dist', 20)))
+        if sat < 40 and 121 <= mx <= 199: out.append((None, 0)); continue
+        filled = 0
+        if cfg.get('box_holes') and cfg.get('hole_empty'):
+            el = lab(cfg['hole_empty']); rad = max(2, int(8 * W / 1220))
+            for ox, oy in cfg['box_holes']:
+                hx, hy = int((cx + ox) * W), int((cfg.get('box_y', 0.1475) + oy) * H)
+                pp = im[hy - rad:hy + rad, hx - rad:hx + rad].reshape(-1, 3)
+                bb, gg, rr = [int(np.median(pp[:, i])) for i in range(3)]
+                if np.linalg.norm(lab((rr, gg, bb)) - el) > cfg.get('hole_dist', 25): filled += 1
+        out.append((nearest(lab((r, g, b)), fr, cfg.get('frame_dist', 20)), filled))
     return out
 
 def find_screws(im, cfg):
@@ -66,6 +74,9 @@ def find_screws(im, cfg):
         dh = (hue - h0) % 180
         scan((dh < 12) & (v >= 110) & (sat >= np.where(orange, sator, satmin)))
     scan((sat < 40) & (v >= 175))
+    if cfg.get('khaki_mask'):
+        h0, h1, s0, s1, v0, v1 = cfg['khaki_mask']
+        scan((hue >= h0) & (hue <= h1) & (sat >= s0) & (sat <= s1) & (v >= v0) & (v <= v1))
     found.sort(key=lambda p: -p[2]); keep = []
     for p in found:
         if all((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 > max(p[2], q[2]) ** 2 for q in keep): keep.append(p)
@@ -83,10 +94,12 @@ if __name__ == '__main__':
     cfg = json.load(open(sys.argv[1]))['games']['screwout']['solver']
     os.makedirs('/tmp/so_mark', exist_ok=True)
     for f in sys.argv[2:]:
-        im = cv2.imread(f); tc = tray_colors(im, cfg); sc = find_screws(im, cfg); vis = im.copy()
+        im = cv2.imread(f); ti = tray_colors(im, cfg); sc = find_screws(im, cfg); vis = im.copy()
+        nh = len(cfg.get('box_holes', [0, 0, 0]))
+        tc = [n if n and k < nh else None for n, k in ti]
         for x, y, r, n in sc:
             col = (0, 0, 255) if n in tc else (0, 0, 0)
             cv2.circle(vis, (x, y), r + 12, col, 6); cv2.putText(vis, n[:3], (x + r + 12, y + 10), 0, 1.2, col, 3)
-        for i, n in enumerate(tc): cv2.putText(vis, str(n), (int(cfg['box_x'][i] * im.shape[1]) - 60, int(im.shape[0] * 0.236)), 0, 1.2, (0, 0, 0), 3)
-        print(os.path.basename(os.path.dirname(f))[-6:], os.path.basename(f)[:4], tc, len(sc), sum(1 for p in sc if p[3] in tc))
+        for i, (n, k) in enumerate(ti): cv2.putText(vis, f'{n}{k}' , (int(cfg['box_x'][i] * im.shape[1]) - 60, int(im.shape[0] * 0.236)), 0, 1.2, (0, 0, 0), 3)
+        print(os.path.basename(os.path.dirname(f))[-6:], os.path.basename(f)[:4], ti, len(sc), sum(1 for p in sc if p[3] in tc))
         cv2.imwrite('/tmp/so_mark/' + os.path.basename(os.path.dirname(f))[-6:] + '_' + os.path.basename(f)[:4] + '.jpg', cv2.resize(vis, None, fx=0.4, fy=0.4))

@@ -86,7 +86,9 @@ object ScrewOut : PackGame(
      */
     private suspend fun solve(env: Env, scr: Matcher.Screen, cfg: JSONObject, now: Long) {
         val bmp = scr.bmp
-        val trays = trayColors(bmp, cfg)
+        val trayInfo = trayColors(bmp, cfg)
+        val trays = trayInfo.map { it.first }
+        val fills = trayInfo.map { it.second }
         val screws = findScrews(bmp, cfg)
 
         // 上一顆點完還在原地 → 沒拔掉（被擋住或認錯）
@@ -101,24 +103,36 @@ object ScrewOut : PackGame(
                 okByColor[t.color] = (okByColor[t.color] ?: 0) + 1
                 lastProgressAt = now; stuckTicks = 0; rotations = 0
                 inc("拔螺絲")
+                okSinceRotate++
                 env.log.line("    ✔ ${t.color} (${t.x},${t.y}) 拔掉了")
             }
         }
         lastTap = null
         blocked.entries.removeAll { it.value < now }
 
-        val trayNames = trays.filterNotNull().toSet()
+        // 盒子已經裝滿 3 顆（正在換盒子）就不要再點這個顏色，不然會掉進暫放格
+        val holes = cfg.optJSONArray("box_holes")?.length() ?: 3
+        val trayNames = trays.indices.filter { trays[it] != null && fills[it] < holes }.map { trays[it]!! }.toSet()
         val candidates = screws.filter { it.color in trayNames && blocked[key(it)] == null }
 
         if (now - lastMarkShot >= 30_000) {
             lastMarkShot = now
             markShot(env, bmp, trays, screws, trayNames, cfg)
         }
-        env.status("解謎：盒子 ${trays.joinToString("/") { it ?: "－" }}，螺絲 ${screws.size}，可點 ${candidates.size}")
+        val trayText = trays.indices.joinToString("/") { i -> trays[i]?.let { "$it${fills[i]}" } ?: "－" }
+        env.status("解謎：盒子 $trayText，螺絲 ${screws.size}，可點 ${candidates.size}")
+
+        // 每拔掉幾顆就轉一下模型，讓鬆掉的區塊有機會掉下來
+        val every = cfg.optInt("rotate_every", 0)
+        if (every > 0 && okSinceRotate >= every) {
+            okSinceRotate = 0
+            rotate(env, bmp, cfg, "已拔 $every 顆，轉一下讓鬆掉的區塊掉落")
+            return
+        }
 
         val pick = candidates.minByOrNull { it.y }
         if (pick != null) {
-            env.log.line("  點螺絲 ${pick.color} 於 (${pick.x},${pick.y})（盒子 ${trays.joinToString("/") { it ?: "－" }}，畫面上 ${screws.size} 顆、可點 ${candidates.size} 顆）")
+            env.log.line("  點螺絲 ${pick.color} 於 (${pick.x},${pick.y})（盒子 $trayText，畫面上 ${screws.size} 顆、可點 ${candidates.size} 顆）")
             env.tap(pick.x, pick.y)
             lastTap = pick
             return
@@ -126,12 +140,10 @@ object ScrewOut : PackGame(
 
         // 沒得點：旋轉模型；轉了 4 次還是沒有 → 卡關才用金幣道具；再不行就截圖等待
         if (now - lastProgressAt > 5_000) {
-            val sw = cfg.optJSONArray("swipe")
-            if (rotations < 4 && sw != null) {
+            val nDir = cfg.optJSONArray("swipes")?.length() ?: 0
+            if (rotations < nDir.coerceAtLeast(4) && nDir > 0) {
                 rotations++
-                val w = bmp.width; val h = bmp.height
-                env.log.line("  找不到同色螺絲（畫面 ${screws.size} 顆：${screws.groupBy { it.color }.map { "${it.key}${it.value.size}" }.joinToString(" ")}），旋轉模型第 $rotations 次")
-                env.swipe((sw.getDouble(0) * w).toInt(), (sw.getDouble(1) * h).toInt(), (sw.getDouble(2) * w).toInt(), (sw.getDouble(3) * h).toInt(), 450)
+                rotate(env, bmp, cfg, "找不到同色螺絲（盒子 $trayText；畫面 ${screws.size} 顆：${screws.groupBy { it.color }.map { "${it.key}${it.value.size}" }.joinToString(" ")}），第 $rotations 次")
                 blocked.clear()
                 lastProgressAt = now - 3_000
                 return
@@ -157,6 +169,19 @@ object ScrewOut : PackGame(
     }
 
     private fun key(s: Screw) = "${s.x / 30},${s.y / 30}"
+
+    private var okSinceRotate = 0
+    private var rotIdx = 0
+    /** 依序換方向旋轉模型（右、左、下、上、斜…），讓不同角度的螺絲露出來、鬆掉的區塊掉下來 */
+    private suspend fun rotate(env: Env, bmp: Bitmap, cfg: JSONObject, why: String) {
+        val list = cfg.optJSONArray("swipes") ?: return
+        if (list.length() == 0) return
+        val sw = list.getJSONArray(rotIdx % list.length())
+        rotIdx++
+        val w = bmp.width; val h = bmp.height
+        env.log.line("  旋轉模型（方向 ${rotIdx % list.length() + 1}/${list.length()}）：$why")
+        env.swipe((sw.getDouble(0) * w).toInt(), (sw.getDouble(1) * h).toInt(), (sw.getDouble(2) * w).toInt(), (sw.getDouble(3) * h).toInt(), cfg.optLong("swipe_ms", 450))
+    }
 
     // ───── 顏色工具（跟 OpenCV 8-bit 一樣的 Lab／HSV，門檻才能跟電腦上的測試通用）─────
 
@@ -193,14 +218,17 @@ object ScrewOut : PackGame(
     }
     private fun median(v: IntArray, n: Int): Int { val a = v.copyOf(n); a.sort(); return a[n / 2] }
 
-    /** 4 個盒子的顏色名稱（灰色未解鎖＝null） */
-    private fun trayColors(bmp: Bitmap, cfg: JSONObject): List<String?> {
+    /** 4 個盒子：顏色名稱（灰色未解鎖＝null）＋已裝幾顆（洞不是空洞的顏色＝有螺絲） */
+    private fun trayColors(bmp: Bitmap, cfg: JSONObject): List<Pair<String?, Int>> {
         refs(cfg)
         val w = bmp.width; val h = bmp.height
         val xs = cfg.optJSONArray("box_x") ?: return emptyList()
         val strips = cfg.optJSONArray("box_strips") ?: return emptyList()
         val maxD = cfg.optDouble("frame_dist", 20.0)
-        val out = ArrayList<String?>()
+        val holesCfg = cfg.optJSONArray("box_holes")
+        val emptyLab = cfg.optJSONArray("hole_empty")?.let { lab(it.getInt(0), it.getInt(1), it.getInt(2)) }
+        val holeDist = cfg.optDouble("hole_dist", 25.0)
+        val out = ArrayList<Pair<String?, Int>>()
         for (i in 0 until xs.length()) {
             val cx = xs.getDouble(i)
             val rr = IntArray(20000); val gg = IntArray(20000); val bb = IntArray(20000); var n = 0
@@ -211,15 +239,30 @@ object ScrewOut : PackGame(
                 var y = y0
                 while (y < y1) { var x = x0; while (x < x1 && n < rr.size) { val c = bmp.getPixel(x, y); rr[n] = (c shr 16) and 255; gg[n] = (c shr 8) and 255; bb[n] = c and 255; n++; x += 2 }; y += 2 }
             }
-            if (n == 0) { out.add(null); continue }
+            if (n == 0) { out.add(null to 0); continue }
             val r = median(rr, n); val g = median(gg, n); val b = median(bb, n)
             val mx = max(r, max(g, b)); val mn = min(r, min(g, b))
             val sat = if (mx == 0) 0 else 255 * (mx - mn) / mx
-            if (sat < 40 && mx in 121..199) { out.add(null); continue }     // 灰色＝未解鎖
-            out.add(nearest(lab(r, g, b), frameRefs, maxD))
+            if (sat < 40 && mx in 121..199) { out.add(null to 0); continue }     // 灰色＝未解鎖
+            var filled = 0
+            if (holesCfg != null && emptyLab != null) for (j in 0 until holesCfg.length()) {
+                val o = holesCfg.getJSONArray(j)
+                val hx = ((cx + o.getDouble(0)) * w).toInt(); val hy = ((xsY(cfg) + o.getDouble(1)) * h).toInt()
+                val rad = max(2, (8 * w / 1220.0).toInt())
+                val R = IntArray(4 * rad * rad + 4); val G = IntArray(R.size); val B = IntArray(R.size); var m = 0
+                for (yy in hy - rad until hy + rad) for (xx in hx - rad until hx + rad) {
+                    if (xx < 0 || yy < 0 || xx >= w || yy >= h || m >= R.size) continue
+                    val c = bmp.getPixel(xx, yy); R[m] = (c shr 16) and 255; G[m] = (c shr 8) and 255; B[m] = c and 255; m++
+                }
+                if (m > 0 && dist(lab(median(R, m), median(G, m), median(B, m)), emptyLab) > holeDist) filled++
+            }
+            out.add(nearest(lab(r, g, b), frameRefs, maxD) to filled)
         }
         return out
     }
+
+    /** 盒子中心 y（螢幕高比例） */
+    private fun xsY(cfg: JSONObject) = cfg.optDouble("box_y", 0.1475)
 
     /** 找螺絲頭：半解析度，依色相分桶找「純色、大小剛好、橢圓」的色塊；白色另外找 */
     private fun findScrews(bmp: Bitmap, cfg: JSONObject): List<Screw> {
@@ -298,6 +341,12 @@ object ScrewOut : PackGame(
         // 白色
         for (i in mask.indices) mask[i] = sat[i] < 40 && v[i] >= 175
         scan()
+        // 灰褐色（卡其）：顏色不鮮豔、偏暗，要另外找
+        cfg.optJSONArray("khaki_mask")?.let { km ->
+            val h0 = km.getInt(0); val h1 = km.getInt(1); val s0 = km.getInt(2); val s1 = km.getInt(3); val v0 = km.getInt(4); val v1 = km.getInt(5)
+            for (i in mask.indices) mask[i] = hue[i] in h0..h1 && sat[i] in s0..s1 && v[i] in v0..v1
+            scan()
+        }
 
         // 去重、排除區、取中心顏色
         found.sortByDescending { it[2] }
