@@ -1,32 +1,44 @@
 package com.asyong.gameauto.games
 
 import android.graphics.Bitmap
-import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
 import com.asyong.gameauto.core.Env
 import com.asyong.gameauto.core.Matcher
 import com.asyong.gameauto.core.Pack
 import com.asyong.gameauto.core.PackGame
+import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
+import kotlin.math.cbrt
 import kotlin.math.hypot
-import kotlin.math.sin
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sqrt
 
 /**
  * Screw Out 3D: Nut Sort Jam（Unico Studio，net.happywit.screw.out.jam）
  * 流程／彈窗／廣告／學習截圖都用通用的 PackGame；這裡只加「解謎」：
- * 範本包 games.screwout.solver.enabled = true 時，找螺絲顏色、配對上方盒子、點螺絲；
- * 卡住就旋轉模型，再卡就用金幣道具（coin 規則）。
+ * 範本包 games.screwout.solver.enabled = true 時（保守版，使用者 2026-12-22 確認）：
+ *  - 讀上方盒子框的顏色；在模型區找「顏色很純、大小剛好、圓／橢圓」的色塊＝螺絲頭（白色另外找）
+ *  - 只點跟盒子同色的螺絲，暫放格不用；點完下一輪確認那顆有沒有不見，沒反應 30 秒內不再點
+ *  - 沒得點 → 旋轉模型；轉 4 次還沒有 → 停下來截圖（卡關才用金幣道具 coin 規則）
+ *  - 每一下都記錄成功／失敗，每 30 秒存一張標記圖，給每日排程任務調整範本包的顏色參考值
+ * 演算法在電腦上的 Python 版：tools/screwout_detect.py（兩邊要保持一致）。
  * 使用者決定：開額外盒子／失敗接關／過關加倍 的廣告都看；金幣只在卡關時用；只玩主線，活動與充值一律關掉。
  */
 object ScrewOut : PackGame(
     "screwout", "Screw Out 3D", "net.happywit.screw.out.jam",
     "學習模式：自動截圖上傳給電腦分析；依範本包自動關充值／活動彈窗、按開始／下一關、看廣告開盒子／接關／加倍；" +
-        "解謎（找螺絲顏色配對盒子）待實際畫面調整後開啟",
+        "解謎：找跟盒子同色的螺絲來點（不用暫放格），點完確認有沒有拔掉；找不到就旋轉模型",
 ) {
     private data class Screw(val x: Int, val y: Int, val r: Int, val color: String)
     private var lastTap: Screw? = null
+    private var lastMarkShot = 0L
+    private val okByColor = HashMap<String, Int>()
+    private val failByColor = HashMap<String, Int>()
     private val blocked = HashMap<String, Long>()     // 點了沒反應的位置 → 冷卻到何時
     private var stuckTicks = 0
     private var rotations = 0
@@ -35,6 +47,14 @@ object ScrewOut : PackGame(
     override fun reset() {
         super.reset()
         lastTap = null; blocked.clear(); stuckTicks = 0; rotations = 0; lastProgressAt = 0
+        lastMarkShot = 0; okByColor.clear(); failByColor.clear()
+    }
+
+    override fun summary(): String {
+        val base = super.summary()
+        if (okByColor.isEmpty() && failByColor.isEmpty()) return base
+        val cols = (okByColor.keys + failByColor.keys).toSortedSet()
+        return base + "；解謎 " + cols.joinToString("、") { "$it ${okByColor[it] ?: 0}/${(okByColor[it] ?: 0) + (failByColor[it] ?: 0)}" }
     }
 
     override fun newLevel() {
@@ -54,176 +74,275 @@ object ScrewOut : PackGame(
     // ─────────────────────────── 解謎 ───────────────────────────
 
     /**
-     * 解謎參數（範本包 games.screwout.solver，全部是螢幕比例）：
-     *  area   [x0,y0,x1,y1]     模型所在區域（找螺絲的範圍）
-     *  trays  [[x0,y0,x1,y1],…] 上方盒子（讀顏色）
-     *  buffer [x0,y0,x1,y1]     暫放格區域；buffer_slots＝格數
-     *  r_min / r_max            螺絲頭半徑（佔螢幕寬比例）
-     *  sat_min / val_min        螺絲頭最低飽和度／亮度（0~1）
-     *  colors {"red":[340,15], …} 各顏色的色相範圍（度）
-     *  swipe  [x0,y0,x1,y1]     卡住時旋轉模型的滑動
-     *  min_free                 暫放格至少要留幾格才肯放進去
+     * 解謎參數（範本包 games.screwout.solver；座標都是螢幕比例，顏色是 RGB）：
+     *  box_x [x…]                     4 個盒子中心
+     *  box_strips [[dx0,dx1,y0,y1]…]   盒子框取樣區（dx 相對盒子中心）
+     *  frame_colors {名稱:[r,g,b]}     盒子框顏色；frame_dist＝最大 Lab 距離
+     *  screw_colors {名稱:[[r,g,b]…]}  螺絲頭顏色樣本；screw_dist＝最大 Lab 距離
+     *  area [x0,y0,x1,y1]              找螺絲的範圍；exclude [[x0,y0,x1,y1]…] 排除區（左上計數器等）
+     *  sat_min / sat_min_orange        鮮豔色最低飽和度（0~255；橘色色相另外設，避免木塊）
+     *  r_min / r_max                   螺絲頭半徑（1220 寬時的像素）
+     *  swipe [x0,y0,x1,y1]             旋轉模型的滑動
      */
     private suspend fun solve(env: Env, scr: Matcher.Screen, cfg: JSONObject, now: Long) {
-        val w = scr.fullW; val h = scr.fullH
-        fun rect(key: String): IntArray? = cfg.optJSONArray(key)?.let { a -> IntArray(4) { i -> ((if (i % 2 == 0) w else h) * a.getDouble(i)).toInt() } }
-        val palette = cfg.optJSONObject("colors") ?: return
-        val area = rect("area") ?: return
+        val bmp = scr.bmp
+        val trays = trayColors(bmp, cfg)
+        val screws = findScrews(bmp, cfg)
 
-        // 上方盒子的顏色
-        val trayColors = HashSet<String>()
-        cfg.optJSONArray("trays")?.let { a ->
-            for (i in 0 until a.length()) {
-                val t = a.getJSONArray(i)
-                val r = IntArray(4) { k -> ((if (k % 2 == 0) w else h) * t.getDouble(k)).toInt() }
-                dominantColor(scr.bmp, r, palette, cfg)?.let { trayColors.add(it) }
-            }
-        }
-        // 暫放格剩幾格
-        val slots = cfg.optInt("buffer_slots", 5)
-        val used = rect("buffer")?.let { findScrews(scr.bmp, it, palette, cfg).size } ?: 0
-        val free = (slots - used).coerceAtLeast(0)
-
-        val screws = findScrews(scr.bmp, area, palette, cfg)
-        // 上一顆點了之後還在原地 → 被擋住，30 秒內不點
+        // 上一顆點完還在原地 → 沒拔掉（被擋住或認錯）
         lastTap?.let { t ->
-            if (screws.any { hypot((it.x - t.x).toDouble(), (it.y - t.y).toDouble()) < t.r && it.color == t.color }) {
+            val still = screws.any { hypot((it.x - t.x).toDouble(), (it.y - t.y).toDouble()) < t.r * 1.2 && it.color == t.color }
+            if (still) {
                 blocked[key(t)] = now + 30_000
+                failByColor[t.color] = (failByColor[t.color] ?: 0) + 1
                 stuckTicks++
+                env.log.line("    ✖ ${t.color} (${t.x},${t.y}) 沒拔掉，30 秒內不再點")
             } else {
+                okByColor[t.color] = (okByColor[t.color] ?: 0) + 1
                 lastProgressAt = now; stuckTicks = 0; rotations = 0
                 inc("拔螺絲")
+                env.log.line("    ✔ ${t.color} (${t.x},${t.y}) 拔掉了")
             }
         }
         lastTap = null
         blocked.entries.removeAll { it.value < now }
-        val candidates = screws.filter { blocked[key(it)] == null }
 
-        val pick = candidates.firstOrNull { it.color in trayColors }
-            ?: if (free > cfg.optInt("min_free", 2)) {
-                // 沒有配對的：挑畫面上數量最多的顏色（比較快湊滿一盒）
-                val byColor = candidates.groupBy { it.color }
-                byColor.maxByOrNull { it.value.size }?.value?.firstOrNull()
-            } else null
+        val trayNames = trays.filterNotNull().toSet()
+        val candidates = screws.filter { it.color in trayNames && blocked[key(it)] == null }
 
-        env.status("解謎：螺絲 ${screws.size}、盒子 ${trayColors.joinToString("/")}、暫放剩 $free 格")
+        if (now - lastMarkShot >= 30_000) {
+            lastMarkShot = now
+            markShot(env, bmp, trays, screws, trayNames, cfg)
+        }
+        env.status("解謎：盒子 ${trays.joinToString("/") { it ?: "－" }}，螺絲 ${screws.size}，可點 ${candidates.size}")
+
+        val pick = candidates.minByOrNull { it.y }
         if (pick != null) {
-            env.log.line("  點螺絲 ${pick.color} 於 (${pick.x},${pick.y})（盒子：${trayColors.joinToString("/")}，暫放剩 $free 格，可點 ${candidates.size} 顆）")
+            env.log.line("  點螺絲 ${pick.color} 於 (${pick.x},${pick.y})（盒子 ${trays.joinToString("/") { it ?: "－" }}，畫面上 ${screws.size} 顆、可點 ${candidates.size} 顆）")
             env.tap(pick.x, pick.y)
             lastTap = pick
             return
         }
 
-        // 沒得點：旋轉模型；轉了 4 次還是沒有 → 用金幣道具（coin 規則）
-        if (now - lastProgressAt > 6_000) {
-            val sw = rect("swipe")
+        // 沒得點：旋轉模型；轉了 4 次還是沒有 → 卡關才用金幣道具；再不行就截圖等待
+        if (now - lastProgressAt > 5_000) {
+            val sw = cfg.optJSONArray("swipe")
             if (rotations < 4 && sw != null) {
                 rotations++
-                env.log.line("  找不到可點的螺絲（共 ${screws.size} 顆、被擋 ${blocked.size} 顆），旋轉模型第 $rotations 次")
-                env.swipe(sw[0], sw[1], sw[2], sw[3], 400)
+                val w = bmp.width; val h = bmp.height
+                env.log.line("  找不到同色螺絲（畫面 ${screws.size} 顆：${screws.groupBy { it.color }.map { "${it.key}${it.value.size}" }.joinToString(" ")}），旋轉模型第 $rotations 次")
+                env.swipe((sw.getDouble(0) * w).toInt(), (sw.getDouble(1) * h).toInt(), (sw.getDouble(2) * w).toInt(), (sw.getDouble(3) * h).toInt(), 450)
                 blocked.clear()
+                lastProgressAt = now - 3_000
                 return
             }
             val coin = Pack.rules(id).firstOrNull { it.kind == "coin" && ruleHit(scr, it) != null }
             if (coin != null && now - (lastRuleTap[coin.name] ?: 0) > 30_000) {
                 lastRuleTap[coin.name] = now
-                env.log.line("▶ 卡關，用金幣道具「${coin.name}」")
-                env.log.shot(scr.bmp, "coin_${coin.name}")
                 val hh = ruleHit(scr, coin)!!
+                env.log.line("▶ 卡關，用金幣道具「${coin.name}」")
+                env.log.shot(bmp, "coin_${coin.name}")
                 env.tap(hh.cx, hh.cy)
                 inc("用金幣道具")
                 rotations = 0
                 return
             }
             if (now - lastProgressAt > 60_000) {
-                env.log.line("⚠ 關卡 60 秒沒進展")
-                env.log.shot(scr.bmp, "solver_stuck")
+                env.log.line("⚠ 解謎 60 秒沒進展（盒子 ${trays.joinToString("/") { it ?: "－" }}，畫面 ${screws.size} 顆），截圖等待")
+                markShot(env, bmp, trays, screws, trayNames, cfg, "solver_stuck")
                 lastProgressAt = now
+                rotations = 0
             }
         }
     }
 
-    private fun key(s: Screw) = "${s.x / 24},${s.y / 24}"
+    private fun key(s: Screw) = "${s.x / 30},${s.y / 30}"
 
-    /** 縮小後找飽和色的圓形色塊（螺絲頭），回傳原解析度座標 */
-    private fun findScrews(bmp: Bitmap, r: IntArray, palette: JSONObject, cfg: JSONObject): List<Screw> {
-        val k = 4   // 每 4 像素取樣一次
-        val x0 = r[0].coerceIn(0, bmp.width - 1); val x1 = r[2].coerceIn(x0 + 1, bmp.width)
-        val y0 = r[1].coerceIn(0, bmp.height - 1); val y1 = r[3].coerceIn(y0 + 1, bmp.height)
-        val gw = (x1 - x0) / k; val gh = (y1 - y0) / k
-        if (gw <= 2 || gh <= 2) return emptyList()
-        val satMin = cfg.optDouble("sat_min", 0.45).toFloat()
-        val valMin = cfg.optDouble("val_min", 0.35).toFloat()
-        val hue = FloatArray(gw * gh); val mask = BooleanArray(gw * gh)
-        val hsv = FloatArray(3)
-        val row = IntArray(x1 - x0)
-        for (gy in 0 until gh) {
-            bmp.getPixels(row, 0, x1 - x0, x0, y0 + gy * k, x1 - x0, 1)
-            for (gx in 0 until gw) {
-                Color.colorToHSV(row[gx * k], hsv)
-                if (hsv[1] >= satMin && hsv[2] >= valMin) { mask[gy * gw + gx] = true; hue[gy * gw + gx] = hsv[0] }
+    // ───── 顏色工具（跟 OpenCV 8-bit 一樣的 Lab／HSV，門檻才能跟電腦上的測試通用）─────
+
+    private fun lin(c: Double): Double { val v = c / 255.0; return if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4) }
+    private fun f(t: Double) = if (t > 0.008856) cbrt(t) else 7.787 * t + 16.0 / 116.0
+    private fun lab(r: Int, g: Int, b: Int): DoubleArray {
+        val R = lin(r.toDouble()); val G = lin(g.toDouble()); val B = lin(b.toDouble())
+        val x = (0.412453 * R + 0.357580 * G + 0.180423 * B) / 0.950456
+        val y = 0.212671 * R + 0.715160 * G + 0.072169 * B
+        val z = (0.019334 * R + 0.119193 * G + 0.950227 * B) / 1.088754
+        val L = if (y > 0.008856) 116 * cbrt(y) - 16 else 903.3 * y
+        return doubleArrayOf(L * 255 / 100, 500 * (f(x) - f(y)) + 128, 200 * (f(y) - f(z)) + 128)
+    }
+    private fun dist(a: DoubleArray, b: DoubleArray) = sqrt((a[0] - b[0]).pow(2) + (a[1] - b[1]).pow(2) + (a[2] - b[2]).pow(2))
+
+    private var refCfg: JSONObject? = null
+    private var screwRefs: List<Pair<String, DoubleArray>> = emptyList()
+    private var frameRefs: List<Pair<String, DoubleArray>> = emptyList()
+    private fun refs(cfg: JSONObject) {
+        if (refCfg === cfg) return
+        refCfg = cfg
+        fun rgb(a: JSONArray) = lab(a.getInt(0), a.getInt(1), a.getInt(2))
+        val sc = ArrayList<Pair<String, DoubleArray>>()
+        cfg.optJSONObject("screw_colors")?.let { o -> for (k in o.keys()) { val arr = o.getJSONArray(k); for (i in 0 until arr.length()) sc.add(k to rgb(arr.getJSONArray(i))) } }
+        screwRefs = sc
+        val fr = ArrayList<Pair<String, DoubleArray>>()
+        cfg.optJSONObject("frame_colors")?.let { o -> for (k in o.keys()) fr.add(k to rgb(o.getJSONArray(k))) }
+        frameRefs = fr
+    }
+    private fun nearest(l: DoubleArray, list: List<Pair<String, DoubleArray>>, maxD: Double): String? {
+        var best: String? = null; var bd = Double.MAX_VALUE
+        for ((k, r) in list) { val d = dist(l, r); if (d < bd) { bd = d; best = k } }
+        return if (bd < maxD) best else null
+    }
+    private fun median(v: IntArray, n: Int): Int { val a = v.copyOf(n); a.sort(); return a[n / 2] }
+
+    /** 4 個盒子的顏色名稱（灰色未解鎖＝null） */
+    private fun trayColors(bmp: Bitmap, cfg: JSONObject): List<String?> {
+        refs(cfg)
+        val w = bmp.width; val h = bmp.height
+        val xs = cfg.optJSONArray("box_x") ?: return emptyList()
+        val strips = cfg.optJSONArray("box_strips") ?: return emptyList()
+        val maxD = cfg.optDouble("frame_dist", 20.0)
+        val out = ArrayList<String?>()
+        for (i in 0 until xs.length()) {
+            val cx = xs.getDouble(i)
+            val rr = IntArray(20000); val gg = IntArray(20000); val bb = IntArray(20000); var n = 0
+            for (j in 0 until strips.length()) {
+                val s = strips.getJSONArray(j)
+                val x0 = ((cx + s.getDouble(0)) * w).toInt().coerceIn(0, w - 1); val x1 = ((cx + s.getDouble(1)) * w).toInt().coerceIn(x0 + 1, w)
+                val y0 = (s.getDouble(2) * h).toInt().coerceIn(0, h - 1); val y1 = (s.getDouble(3) * h).toInt().coerceIn(y0 + 1, h)
+                var y = y0
+                while (y < y1) { var x = x0; while (x < x1 && n < rr.size) { val c = bmp.getPixel(x, y); rr[n] = (c shr 16) and 255; gg[n] = (c shr 8) and 255; bb[n] = c and 255; n++; x += 2 }; y += 2 }
             }
-        }
-        val rMin = cfg.optDouble("r_min", 0.012) * bmp.width / k
-        val rMax = cfg.optDouble("r_max", 0.04) * bmp.width / k
-        val seen = BooleanArray(mask.size)
-        val out = ArrayList<Screw>()
-        val stack = IntArray(mask.size)
-        for (i in mask.indices) {
-            if (!mask[i] || seen[i]) continue
-            var sp = 0; stack[sp++] = i; seen[i] = true
-            var n = 0; var sx = 0L; var sy = 0L; var minX = gw; var maxX = 0; var minY = gh; var maxY = 0
-            var hs = 0.0; var hc = 0.0
-            while (sp > 0) {
-                val p = stack[--sp]; val px = p % gw; val py = p / gw
-                n++; sx += px; sy += py
-                if (px < minX) minX = px; if (px > maxX) maxX = px; if (py < minY) minY = py; if (py > maxY) maxY = py
-                val a = Math.toRadians(hue[p].toDouble()); hs += sin(a); hc += cos(a)
-                for ((dx, dy) in NB) {
-                    val nx = px + dx; val ny = py + dy
-                    if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue
-                    val q = ny * gw + nx
-                    if (mask[q] && !seen[q] && abs(hue[q] - hue[p]).let { minOf(it, 360 - it) } < 25) { seen[q] = true; stack[sp++] = q }
-                }
-            }
-            val bw = maxX - minX + 1; val bh = maxY - minY + 1
-            val rad = (bw + bh) / 4.0
-            if (rad < rMin || rad > rMax) continue
-            val aspect = bw.toFloat() / bh
-            if (aspect < 0.65f || aspect > 1.55f) continue
-            if (n < 0.5 * bw * bh) continue          // 圓形約佔外框 78%
-            var hm = Math.toDegrees(atan2(hs, hc)); if (hm < 0) hm += 360.0
-            val name = colorName(hm.toFloat(), palette) ?: continue
-            out.add(Screw(x0 + (sx / n).toInt() * k + k / 2, y0 + (sy / n).toInt() * k + k / 2, (rad * k).toInt(), name))
+            if (n == 0) { out.add(null); continue }
+            val r = median(rr, n); val g = median(gg, n); val b = median(bb, n)
+            val mx = max(r, max(g, b)); val mn = min(r, min(g, b))
+            val sat = if (mx == 0) 0 else 255 * (mx - mn) / mx
+            if (sat < 40 && mx in 121..199) { out.add(null); continue }     // 灰色＝未解鎖
+            out.add(nearest(lab(r, g, b), frameRefs, maxD))
         }
         return out
     }
 
-    private val NB = arrayOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
-
-    private fun colorName(h: Float, palette: JSONObject): String? {
-        for (name in palette.keys()) {
-            val a = palette.optJSONArray(name) ?: continue
-            val lo = a.getDouble(0).toFloat(); val hi = a.getDouble(1).toFloat()
-            val inside = if (lo <= hi) h in lo..hi else (h >= lo || h <= hi)
-            if (inside) return name
+    /** 找螺絲頭：半解析度，依色相分桶找「純色、大小剛好、橢圓」的色塊；白色另外找 */
+    private fun findScrews(bmp: Bitmap, cfg: JSONObject): List<Screw> {
+        refs(cfg)
+        val W = bmp.width; val H = bmp.height
+        val k = 2
+        val a = cfg.optJSONArray("area")
+        val ax0 = ((a?.optDouble(0) ?: 0.0) * W).toInt(); val ay0 = ((a?.optDouble(1) ?: 0.25) * H).toInt()
+        val ax1 = ((a?.optDouble(2) ?: 1.0) * W).toInt(); val ay1 = ((a?.optDouble(3) ?: 0.82) * H).toInt()
+        val gw = (ax1 - ax0) / k; val gh = (ay1 - ay0) / k
+        if (gw < 10 || gh < 10) return emptyList()
+        val hue = IntArray(gw * gh); val sat = IntArray(gw * gh); val v = IntArray(gw * gh)
+        val row = IntArray(ax1 - ax0)
+        for (gy in 0 until gh) {
+            bmp.getPixels(row, 0, ax1 - ax0, ax0, ay0 + gy * k, ax1 - ax0, 1)
+            for (gx in 0 until gw) {
+                val c = row[gx * k]
+                val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+                val mx = max(r, max(g, b)); val mn = min(r, min(g, b)); val d = mx - mn
+                val i = gy * gw + gx
+                v[i] = mx; sat[i] = if (mx == 0) 0 else 255 * d / mx
+                var hh = if (d == 0) 0.0 else when (mx) { r -> 60.0 * (g - b) / d; g -> 120 + 60.0 * (b - r) / d; else -> 240 + 60.0 * (r - g) / d }
+                if (hh < 0) hh += 360.0
+                hue[i] = (hh / 2).toInt()   // OpenCV 0~179
+            }
         }
-        return null
+        val s = W / 1220.0
+        val rMin = cfg.optDouble("r_min", 13.0) * s / k; val rMax = cfg.optDouble("r_max", 45.0) * s / k
+        val maxSide = cfg.optDouble("max_side", 105.0) * s / k
+        val satMin = cfg.optInt("sat_min", 115); val satOr = cfg.optInt("sat_min_orange", 175)
+        val found = ArrayList<IntArray>()   // x, y, r（原解析度）
+        val mask = BooleanArray(gw * gh)
+        val seen = BooleanArray(gw * gh)
+        val stack = IntArray(gw * gh)
+
+        fun scan() {
+            java.util.Arrays.fill(seen, false)
+            for (i in mask.indices) {
+                if (!mask[i] || seen[i]) continue
+                var sp = 0; stack[sp++] = i; seen[i] = true
+                var n = 0; var sx = 0.0; var sy = 0.0; var sxx = 0.0; var syy = 0.0; var sxy = 0.0
+                var minX = gw; var maxX = 0; var minY = gh; var maxY = 0
+                while (sp > 0) {
+                    val p = stack[--sp]; val px = p % gw; val py = p / gw
+                    n++; sx += px; sy += py; sxx += px.toDouble() * px; syy += py.toDouble() * py; sxy += px.toDouble() * py
+                    if (px < minX) minX = px; if (px > maxX) maxX = px; if (py < minY) minY = py; if (py > maxY) maxY = py
+                    if (px > 0) { val q = p - 1; if (mask[q] && !seen[q]) { seen[q] = true; stack[sp++] = q } }
+                    if (px < gw - 1) { val q = p + 1; if (mask[q] && !seen[q]) { seen[q] = true; stack[sp++] = q } }
+                    if (py > 0) { val q = p - gw; if (mask[q] && !seen[q]) { seen[q] = true; stack[sp++] = q } }
+                    if (py < gh - 1) { val q = p + gw; if (mask[q] && !seen[q]) { seen[q] = true; stack[sp++] = q } }
+                }
+                val r = sqrt(n / PI)
+                if (r < rMin || r > rMax) continue
+                if (max(maxX - minX + 1, maxY - minY + 1) > maxSide) continue
+                // 二階動差算等效橢圓：長短軸比、面積比（實心橢圓 ≈ 1，凹的形狀會偏低）
+                val mx = sx / n; val my = sy / n
+                val cxx = sxx / n - mx * mx; val cyy = syy / n - my * my; val cxy = sxy / n - mx * my
+                val tr = cxx + cyy; val det = cxx * cyy - cxy * cxy
+                val disc = sqrt(max(0.0, tr * tr / 4 - det))
+                val l1 = tr / 2 + disc; val l2 = max(1e-6, tr / 2 - disc)
+                if (sqrt(l2 / l1) < 0.4) continue
+                val fill = n / (4 * PI * sqrt(l1 * l2))
+                if (fill < 0.8 || fill > 1.25) continue
+                found.add(intArrayOf(ax0 + (mx * k).toInt() + k / 2, ay0 + (my * k).toInt() + k / 2, (r * k).toInt()))
+            }
+        }
+        // 鮮豔色：每 10 個色相一桶（橘色色相要更高的飽和度，避開木塊）
+        for (h0 in 0 until 180 step 10) {
+            for (i in mask.indices) {
+                val dh = ((hue[i] - h0) % 180 + 180) % 180
+                val orange = hue[i] in 5..25
+                mask[i] = dh < 12 && v[i] >= 110 && sat[i] >= (if (orange) satOr else satMin)
+            }
+            scan()
+        }
+        // 白色
+        for (i in mask.indices) mask[i] = sat[i] < 40 && v[i] >= 175
+        scan()
+
+        // 去重、排除區、取中心顏色
+        found.sortByDescending { it[2] }
+        val keep = ArrayList<IntArray>()
+        for (p in found) if (keep.all { q -> (p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) > max(p[2], q[2]) * max(p[2], q[2]) }) keep.add(p)
+        val ex = cfg.optJSONArray("exclude")
+        val maxD = cfg.optDouble("screw_dist", 30.0)
+        val out = ArrayList<Screw>()
+        for (p in keep) {
+            val fx = p[0].toDouble() / W; val fy = p[1].toDouble() / H
+            var skip = false
+            if (ex != null) for (j in 0 until ex.length()) { val e = ex.getJSONArray(j); if (fx >= e.getDouble(0) && fx <= e.getDouble(2) && fy >= e.getDouble(1) && fy <= e.getDouble(3)) skip = true }
+            if (skip) continue
+            val rr = max(3, (p[2] * 0.4).toInt())
+            val R = IntArray(4 * rr * rr + 4); val G = IntArray(R.size); val B = IntArray(R.size); var n = 0
+            for (y in p[1] - rr until p[1] + rr) for (x in p[0] - rr until p[0] + rr) {
+                if (x < 0 || y < 0 || x >= W || y >= H || n >= R.size) continue
+                val c = bmp.getPixel(x, y); R[n] = (c shr 16) and 255; G[n] = (c shr 8) and 255; B[n] = c and 255; n++
+            }
+            if (n == 0) continue
+            val name = nearest(lab(median(R, n), median(G, n), median(B, n)), screwRefs, maxD) ?: continue
+            out.add(Screw(p[0], p[1], p[2], name))
+        }
+        return out
     }
 
-    private fun dominantColor(bmp: Bitmap, r: IntArray, palette: JSONObject, cfg: JSONObject): String? {
-        val hsv = FloatArray(3); val cnt = HashMap<String, Int>()
-        val satMin = cfg.optDouble("sat_min", 0.45).toFloat(); val valMin = cfg.optDouble("val_min", 0.35).toFloat()
-        var y = r[1].coerceAtLeast(0)
-        while (y < r[3].coerceAtMost(bmp.height)) {
-            var x = r[0].coerceAtLeast(0)
-            while (x < r[2].coerceAtMost(bmp.width)) {
-                Color.colorToHSV(bmp.getPixel(x, y), hsv)
-                if (hsv[1] >= satMin && hsv[2] >= valMin) colorName(hsv[0], palette)?.let { cnt[it] = (cnt[it] ?: 0) + 1 }
-                x += 3
+    /** 標記圖：圈出找到的螺絲（紅＝會點、黑＝不同色），上方寫盒子顏色 */
+    private fun markShot(env: Env, bmp: Bitmap, trays: List<String?>, screws: List<Screw>, trayNames: Set<String>, cfg: JSONObject, tag: String = "solver_mark") {
+        try {
+            val copy = bmp.copy(Bitmap.Config.ARGB_8888, true)
+            val c = Canvas(copy)
+            val s = bmp.width / 1220f
+            val p = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 6 * s; isAntiAlias = true }
+            val t = Paint().apply { textSize = 34 * s; isAntiAlias = true; isFakeBoldText = true }
+            for (sc in screws) {
+                val col = if (sc.color in trayNames) android.graphics.Color.RED else android.graphics.Color.BLACK
+                p.color = col; t.color = col
+                c.drawCircle(sc.x.toFloat(), sc.y.toFloat(), sc.r + 12 * s, p)
+                c.drawText(sc.color.take(3), sc.x + sc.r + 12 * s, sc.y + 10 * s, t)
             }
-            y += 3
-        }
-        return cnt.maxByOrNull { it.value }?.takeIf { it.value >= 20 }?.key
+            val xs = cfg.optJSONArray("box_x")
+            t.color = android.graphics.Color.BLACK
+            if (xs != null) for (i in trays.indices) c.drawText(trays[i] ?: "－", (xs.getDouble(i) * bmp.width).toFloat() - 60 * s, bmp.height * 0.236f, t)
+            env.log.shot(copy, tag)
+            copy.recycle()
+        } catch (e: Exception) { env.log.shot(bmp, tag) }
     }
 }
