@@ -312,7 +312,11 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             leftGameTicks++
             if (leftGameTicks == 1) env.log.line("  前景是其他 App（$pkg），暫停廣告處理，不在其他 App 點擊")
             env.status("前景是其他 App，暫停廣告處理")
-            if (leftGameTicks >= LEFT_GAME_TICKS) finish("■ 離開遊戲到其他 App（$pkg），結束廣告處理（${sec}s）")
+            if (leftGameTicks == LEFT_GAME_TICKS) {
+                env.log.line("  其他 App（$pkg）停留 ${LEFT_GAME_TICKS} 輪，按返回試著回遊戲")
+                env.back()
+            }
+            if (leftGameTicks >= LEFT_GAME_TICKS * 2) finish("■ 離開遊戲到其他 App（$pkg），結束廣告處理（${sec}s）")
             return
         }
         leftGameTicks = 0

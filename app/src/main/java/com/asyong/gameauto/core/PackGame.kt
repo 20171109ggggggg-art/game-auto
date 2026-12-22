@@ -71,6 +71,12 @@ open class PackGame(
 
     override suspend fun tick(env: Env, scr: Matcher.Screen) {
         val now = SystemClock.uptimeMillis()
+        // 遊戲裡跳出廣告 SDK 畫面（不論是自動或手動點的看廣告）→ 交給共用廣告處理
+        if (env.isAdActivity(pkg)) {
+            env.log.line("▶ 偵測到廣告畫面，交給廣告處理")
+            env.startAd("偵測到廣告畫面")
+            return
+        }
         val rules = Pack.rules(id)
         val screenChanged = changed(scr.bmp)
 

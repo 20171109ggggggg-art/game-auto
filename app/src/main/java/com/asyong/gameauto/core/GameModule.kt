@@ -13,6 +13,8 @@ interface Env {
     fun back()
     /** 目前畫面的元件是否只有遊戲本身（Game view），沒有任何廣告元件 */
     fun isGameViewOnly(): Boolean
+    /** 前景是不是遊戲裡的廣告 SDK 畫面（例如 Google AdActivity） */
+    fun isAdActivity(gamePkg: String): Boolean = false
     /** 滑動（原始解析度座標），用來旋轉 3D 模型等 */
     suspend fun swipe(x0: Int, y0: Int, x1: Int, y1: Int, ms: Long = 350): Boolean = false
 }

@@ -38,6 +38,11 @@ class AutoService : AccessibilityService(), Env {
 
     companion object {
         val VERSION: String get() = BuildConfig.VERSION_NAME
+        private val AD_ACTIVITY_HINTS = listOf(
+            ".ads.", "adactivity", "applovin", "unity3d", "mbridge", "mintegral", "ironsource", "vungle", "liftoff",
+            "bytedance", "pangle", "inmobi", "fyber", "inneractive", "moloco", "bigo", "chartboost", "facebook.ads",
+            "audiencenetwork", "bidmachine", "yandex", "adcolony", "tapjoy",
+        )
         @Volatile var instance: AutoService? = null
     }
 
@@ -329,11 +334,28 @@ class AutoService : AccessibilityService(), Env {
                         // 在「遊戲自動」主畫面：算離開遊戲，回到遊戲時浮球會重新出現（不停止、不影響廣告處理）
                         nonGameCount = 0
                         lastWasGame = false
-                    } else if (pkg != null && !ad.active) {
+                    } else if (pkg != null && !ad.active && isRunning && lastWasGame && !isLauncher(pkg)) {
+                        // 從遊戲跳到其他 App 但不是桌面（多半是廣告開的商店／瀏覽器／廣告 SDK 畫面）：
+                        // 不停止、浮球照樣顯示，交給廣告處理；真的 2 分鐘都沒回遊戲才停止
+                        nonGameCount++
+                        if (nonGameCount == 1) {
+                            log.line("  前景從遊戲跳到 $pkg（${lastActivity}），不是桌面，當作廣告處理")
+                            current?.let { ad.start(it, "前景跳到 $pkg") }
+                        }
+                        if (!manualHidden && !overlayShown) setOverlayVisible(true)
+                        if (nonGameCount >= 120) {
+                            lastWasGame = false
+                            stopLoop("離開遊戲 2 分鐘，自動停止（最後前景：$pkg）")
+                            if (overlayShown) setOverlayVisible(false)
+                        }
+                    } else if (pkg != null && ad.active) {
+                        nonGameCount = 0
+                        if (!manualHidden && !overlayShown) setOverlayVisible(true)   // 廣告處理中浮球不收起
+                    } else if (pkg != null) {
                         nonGameCount++
                         if (nonGameCount >= 2) {
                             lastWasGame = false
-                            if (isRunning) stopLoop("離開遊戲，自動停止")
+                            if (isRunning) stopLoop("離開遊戲（回到桌面：$pkg），自動停止")
                             if (overlayShown) setOverlayVisible(false)
                         }
                     }
@@ -344,6 +366,25 @@ class AutoService : AccessibilityService(), Env {
                 delay(1000)
             }
         }
+    }
+
+    private var launcherPkgs: Set<String>? = null
+    /** 是不是手機桌面（使用者主動離開遊戲） */
+    private fun isLauncher(pkg: String): Boolean {
+        val set = launcherPkgs ?: try {
+            val i = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+            packageManager.queryIntentActivities(i, 0).map { it.activityInfo.packageName }.toSet() +
+                setOf("com.miui.home", "com.mi.android.globallauncher", "com.android.launcher3", "com.google.android.apps.nexuslauncher")
+        } catch (e: Exception) { setOf("com.miui.home", "com.android.launcher3") }.also { launcherPkgs = it }
+        return pkg in set || pkg == "com.android.systemui"
+    }
+
+    /** 遊戲畫面上是不是廣告 SDK 的畫面（前景類別名稱判斷） */
+    override fun isAdActivity(gamePkg: String): Boolean {
+        val a = lastActivity
+        if (!a.startsWith("$gamePkg/")) return false
+        val c = a.substringAfter('/').lowercase()
+        return AD_ACTIVITY_HINTS.any { c.contains(it) }
     }
 
     /** 讓主畫面的「顯示懸浮按鈕」使用：取消手動隱藏，回到遊戲時就會出現 */
