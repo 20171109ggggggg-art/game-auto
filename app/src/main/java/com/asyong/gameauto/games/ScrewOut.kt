@@ -305,6 +305,8 @@ object ScrewOut : PackGame(
         val rMin = cfg.optDouble("r_min", 13.0) * s / k; val rMax = cfg.optDouble("r_max", 45.0) * s / k
         val maxSide = cfg.optDouble("max_side", 105.0) * s / k
         val satMin = cfg.optInt("sat_min", 115); val satOr = cfg.optInt("sat_min_orange", 175)
+        val satHi = cfg.optInt("sat_high", 0)
+        val minAxis = cfg.optDouble("min_axis", 0.4)
         val found = ArrayList<IntArray>()   // x, y, r（原解析度）
         val mask = BooleanArray(gw * gh)
         val seen = BooleanArray(gw * gh)
@@ -357,7 +359,7 @@ object ScrewOut : PackGame(
                 val tr = cxx + cyy; val det = cxx * cyy - cxy * cxy
                 val disc = sqrt(max(0.0, tr * tr / 4 - det))
                 val l1 = tr / 2 + disc; val l2 = max(1e-6, tr / 2 - disc)
-                if (sqrt(l2 / l1) < 0.4) continue
+                if (sqrt(l2 / l1) < minAxis) continue
                 val fill = n / (4 * PI * sqrt(l1 * l2))
                 if (fill < 0.8 || fill > 1.25) continue
                 found.add(intArrayOf(ax0 + (mx * k).toInt() + k / 2, ay0 + (my * k).toInt() + k / 2, (r * k).toInt()))
@@ -371,6 +373,15 @@ object ScrewOut : PackGame(
                 mask[i] = dh < 12 && v[i] >= 110 && sat[i] >= (if (orange) satOr else satMin)
             }
             scan()
+            // 高飽和再掃一次：鮮豔螺絲裝在同色系淡色零件上（例：黃螺絲在淡黃板子上）時會黏成一大塊，只取很鮮豔的部分就分得開
+            if (satHi > 0) {
+                for (i in mask.indices) {
+                    val dh = ((hue[i] - h0) % 180 + 180) % 180
+                    val orange = hue[i] in 5..25
+                    mask[i] = dh < 12 && v[i] >= 110 && sat[i] >= satHi && (!orange || sat[i] >= satOr)
+                }
+                scan()
+            }
         }
         // 白色
         for (i in mask.indices) mask[i] = sat[i] < 40 && v[i] >= 175

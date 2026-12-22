@@ -69,14 +69,17 @@ def find_screws(im, cfg):
             cxx, cyy, cxy = (xs * xs).mean() - mx * mx, (ys * ys).mean() - my * my, (xs * ys).mean() - mx * my
             tr, det = cxx + cyy, cxx * cyy - cxy * cxy
             disc = math.sqrt(max(0, tr * tr / 4 - det)); l1, l2 = tr / 2 + disc, max(1e-6, tr / 2 - disc)
-            if math.sqrt(l2 / l1) < 0.4: continue
+            if math.sqrt(l2 / l1) < cfg.get('min_axis', 0.4): continue
             fill = area / (4 * math.pi * math.sqrt(l1 * l2))
             if fill < 0.8 or fill > 1.25: continue
             found.append((ax0 + int(mx * k) + k // 2, ay0 + int(my * k) + k // 2, int(r * k)))
     orange = (hue >= 5) & (hue <= 25)
+    sat_hi = cfg.get('sat_high', 0)
     for h0 in range(0, 180, 10):
         dh = (hue - h0) % 180
         scan((dh < 12) & (v >= 110) & (sat >= np.where(orange, sator, satmin)))
+        # 高飽和再掃一次：鮮豔螺絲裝在同色系淡色零件上（例：黃螺絲在淡黃板子上）時，兩者會黏成一大塊
+        if sat_hi: scan((dh < 12) & (v >= 110) & (sat >= max(sat_hi, 0)) & (sat >= np.where(orange, sator, 0)))
     scan((sat < 40) & (v >= 175))
     if cfg.get('khaki_mask'):
         h0, h1, s0, s1, v0, v1 = cfg['khaki_mask']
