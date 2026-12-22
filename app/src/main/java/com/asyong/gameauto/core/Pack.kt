@@ -34,7 +34,15 @@ import java.net.URL
  *           coin＝花金幣（卡關才用）、level＝關卡中的畫面標記、home＝其他遊戲畫面標記（不點）
  */
 object Pack {
-    private const val BASE = "https://raw.githubusercontent.com/20171109ggggggg-art/game-auto/main/packs/"
+    /** 依序嘗試：GitHub raw → jsDelivr CDN（raw 連不上時的備援） */
+    private val BASES = listOf(
+        "https://raw.githubusercontent.com/20171109ggggggg-art/game-auto/main/packs/",
+        "https://cdn.jsdelivr.net/gh/20171109ggggggg-art/game-auto@main/packs/",
+    )
+    @Volatile private var baseIdx = 0
+    @Volatile private var lastCheckWall = 0L
+    fun lastCheckText(): String = if (lastCheckWall == 0L) "" else
+        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(lastCheckWall))
     private const val CHECK_EVERY_MS = 6 * 3600_000L
 
     data class Rule(
@@ -58,7 +66,9 @@ object Pack {
     @Volatile private var lastCheck = 0L
     @Volatile var lastMessage = ""; private set
 
+    @Synchronized
     fun init(ctx: Context) {
+        if (::dir.isInitialized) return
         dir = File(ctx.filesDir, "packs").apply { mkdirs() }
         load()
     }
@@ -88,6 +98,7 @@ object Pack {
         val now = System.currentTimeMillis()
         if (!force && now - lastCheck < CHECK_EVERY_MS) return false
         lastCheck = now
+        lastCheckWall = now
         return try {
             val remote = JSONObject(get("manifest.json").toString(Charsets.UTF_8))
             val rv = remote.optInt("version", 0)
@@ -116,15 +127,25 @@ object Pack {
         }
     }
 
+    /** 先用上次成功的來源，失敗就換下一個 */
     private fun get(rel: String): ByteArray {
-        val c = (URL(BASE + rel + "?t=" + System.currentTimeMillis() / 60000).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8000; readTimeout = 15000
-            setRequestProperty("Cache-Control", "no-cache")
+        var err: Exception? = null
+        for (k in BASES.indices) {
+            val idx = (baseIdx + k) % BASES.size
+            try {
+                val c = (URL(BASES[idx] + rel + "?t=" + System.currentTimeMillis() / 60000).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10000; readTimeout = 20000
+                    setRequestProperty("Cache-Control", "no-cache")
+                }
+                try {
+                    if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode} $rel")
+                    val b = c.inputStream.use { it.readBytes() }
+                    baseIdx = idx
+                    return b
+                } finally { c.disconnect() }
+            } catch (e: Exception) { err = e }
         }
-        try {
-            if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode} $rel")
-            return c.inputStream.use { it.readBytes() }
-        } finally { c.disconnect() }
+        throw err ?: IllegalStateException("無法下載 $rel")
     }
 
     private fun tplOf(o: JSONObject): Tpl {

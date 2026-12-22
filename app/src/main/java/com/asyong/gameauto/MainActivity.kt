@@ -90,6 +90,27 @@ class MainActivity : Activity() {
             text = "電腦要先執行 log_receiver.py；記錄會存到電腦的 ad_closer\\ad_closer\\GameAuto\\GameAuto\\"
         })
 
+        // 範本包：手動檢查更新＋顯示結果
+        com.asyong.gameauto.core.Pack.init(this)
+        root.addView(TextView(this).apply {
+            text = "範本包（遊戲按鈕與廣告範本，從 GitHub 自動更新）"
+            textSize = 17f
+            setTextColor(Color.BLACK)
+            setPadding(0, pad, 0, pad / 2)
+        })
+        val packStatus = TextView(this).apply { textSize = 13f; text = packText() }
+        root.addView(Button(this).apply {
+            text = "立即檢查範本包更新"
+            setOnClickListener {
+                packStatus.text = "檢查中…（目前 v${com.asyong.gameauto.core.Pack.version}）"
+                Thread {
+                    com.asyong.gameauto.core.Pack.refreshIfDue(force = true)
+                    packStatus.post { packStatus.text = packText() }
+                }.start()
+            }
+        })
+        root.addView(packStatus)
+
         root.addView(TextView(this).apply {
             text = "支援的遊戲"
             textSize = 17f
@@ -141,6 +162,11 @@ class MainActivity : Activity() {
         })
 
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun packText(): String {
+        val p = com.asyong.gameauto.core.Pack
+        return "目前範本包 v${p.version}" + (if (p.lastMessage.isNotEmpty()) "\n${p.lastCheckText()} ${p.lastMessage}" else "\n（這次開 App 還沒檢查過）")
     }
 
     override fun onResume() {
