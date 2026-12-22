@@ -501,7 +501,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
 
         (env as? AutoService)?.step = "比對右上角按鈕"
         var bestCorner = 0f
-        for ((label, t, th) in CORNER_TPLS) {
+        for ((label, t, th) in CORNER_TPLS + Pack.corner()) {
             val h = scr.find(label, t)
             if (h.score > bestCorner) bestCorner = h.score
             if (h.score >= th && label.startsWith("左上")) {

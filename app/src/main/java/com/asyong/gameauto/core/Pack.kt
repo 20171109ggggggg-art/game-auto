@@ -1,0 +1,174 @@
+package com.asyong.gameauto.core
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * 遠端範本包：不用重裝 App 就能更新圖案範本與按鈕規則。
+ *
+ * GitHub repo 的 packs/ 資料夾：
+ *   packs/manifest.json  —— 版本號、檔案清單、廣告關閉鈕、各遊戲的按鈕規則與解謎參數
+ *   packs/<路徑>.png     —— 範本圖
+ *
+ * App 啟動（按開始）時、之後每 6 小時檢查一次 manifest 版本，有新版就下載到 App 內部空間，
+ * Matcher 讀範本時優先用下載的版本，沒有才用 App 內建的 assets。
+ *
+ * manifest.json 格式：
+ * {
+ *   "version": 3,
+ *   "files": ["common/tpl/x_new.png", "screwout/tpl/play.png"],
+ *   "corner": [ {"label":"右上 ✕","path":"common/tpl/x_new","ref":720,"region":[0.75,0,1,0.12],"th":0.85} ],
+ *   "games": {
+ *     "screwout": {
+ *       "rules":  [ {"name":"PLAY","kind":"tap","path":"screwout/tpl/play","ref":720,"region":[0.2,0.8,0.8,0.95],"th":0.85} ],
+ *       "solver": { "enabled": false, ... }
+ *     }
+ *   }
+ * }
+ * 規則 kind：close＝關掉充值/活動彈窗、tap＝流程按鈕（開始/下一關/繼續）、ad＝看廣告拿獎勵、
+ *           coin＝花金幣（卡關才用）、level＝關卡中的畫面標記、home＝其他遊戲畫面標記（不點）
+ */
+object Pack {
+    private const val BASE = "https://raw.githubusercontent.com/20171109ggggggg-art/game-auto/main/packs/"
+    private const val CHECK_EVERY_MS = 6 * 3600_000L
+
+    data class Rule(
+        val name: String,
+        val kind: String,
+        val tpl: Tpl,
+        val th: Float,
+        /** 額外檢查按鈕顏色：green / blue / red，空白＝不檢查 */
+        val color: String,
+        /** 同一條規則兩次點擊至少間隔多久 */
+        val cooldownMs: Long,
+        /** 每關最多幾次（0＝不限） */
+        val maxPerLevel: Int,
+    )
+
+    private lateinit var dir: File
+    @Volatile var version = 0; private set
+    @Volatile private var manifest = JSONObject()
+    @Volatile private var lastCheck = 0L
+    @Volatile var lastMessage = ""; private set
+
+    fun init(ctx: Context) {
+        dir = File(ctx.filesDir, "packs").apply { mkdirs() }
+        load()
+    }
+
+    /** 下載的範本檔（沒有就回傳 null，改用內建 assets） */
+    fun file(relPath: String): File? {
+        if (!::dir.isInitialized) return null
+        val f = File(dir, relPath)
+        return if (f.isFile && f.length() > 0) f else null
+    }
+
+    private fun load() {
+        try {
+            val f = File(dir, "manifest.json")
+            if (f.isFile) {
+                manifest = JSONObject(f.readText())
+                version = manifest.optInt("version", 0)
+            }
+        } catch (e: Exception) {
+            Log.w(RunLog.TAG, "範本包讀取失敗：$e")
+        }
+    }
+
+    /** 檢查並下載新版；回傳 true＝有更新。在背景執行緒呼叫。 */
+    fun refreshIfDue(force: Boolean = false): Boolean {
+        if (!::dir.isInitialized) return false
+        val now = System.currentTimeMillis()
+        if (!force && now - lastCheck < CHECK_EVERY_MS) return false
+        lastCheck = now
+        return try {
+            val remote = JSONObject(get("manifest.json").toString(Charsets.UTF_8))
+            val rv = remote.optInt("version", 0)
+            if (rv <= version) { lastMessage = "範本包 v$version 已是最新"; return false }
+            val files = remote.optJSONArray("files") ?: JSONArray()
+            for (i in 0 until files.length()) {
+                val rel = files.getString(i)
+                if (rel.contains("..")) continue
+                val out = File(dir, rel)
+                out.parentFile?.mkdirs()
+                val tmp = File(out.path + ".tmp")
+                tmp.writeBytes(get(rel))
+                tmp.renameTo(out)
+            }
+            File(dir, "manifest.json").writeText(remote.toString())
+            manifest = remote
+            val old = version
+            version = rv
+            Matcher.clearCache()
+            lastMessage = "範本包更新 v$old → v$rv（${files.length()} 個檔案）"
+            true
+        } catch (e: Exception) {
+            lastMessage = "範本包檢查失敗：${e.javaClass.simpleName} ${e.message ?: ""}"
+            false
+        }
+    }
+
+    private fun get(rel: String): ByteArray {
+        val c = (URL(BASE + rel + "?t=" + System.currentTimeMillis() / 60000).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8000; readTimeout = 15000
+            setRequestProperty("Cache-Control", "no-cache")
+        }
+        try {
+            if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode} $rel")
+            return c.inputStream.use { it.readBytes() }
+        } finally { c.disconnect() }
+    }
+
+    private fun tplOf(o: JSONObject): Tpl {
+        val r = o.optJSONArray("region")
+        val reg = if (r != null && r.length() == 4) FloatArray(4) { r.getDouble(it).toFloat() } else floatArrayOf(0f, 0f, 1f, 1f)
+        return Tpl(o.getString("path"), o.optDouble("ref", 720.0).toFloat(), reg)
+    }
+
+    /** 範本包裡額外的廣告關閉鈕（label, 模板, 門檻） */
+    fun corner(): List<Triple<String, Tpl, Float>> = try {
+        val a = manifest.optJSONArray("corner") ?: JSONArray()
+        (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            Triple(o.optString("label", "範本包按鈕"), tplOf(o), o.optDouble("th", 0.85).toFloat())
+        }
+    } catch (e: Exception) { emptyList() }
+
+    fun rules(game: String): List<Rule> = try {
+        val a = manifest.optJSONObject("games")?.optJSONObject(game)?.optJSONArray("rules") ?: JSONArray()
+        (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            Rule(
+                o.optString("name", o.getString("path").substringAfterLast('/')),
+                o.optString("kind", "tap"),
+                tplOf(o),
+                o.optDouble("th", 0.85).toFloat(),
+                o.optString("color", ""),
+                o.optLong("cooldown_ms", 4000L),
+                o.optInt("max_per_level", 0),
+            )
+        }
+    } catch (e: Exception) { emptyList() }
+
+    data class GameDef(val id: String, val name: String, val pkg: String, val desc: String)
+
+    /** 範本包定義的遊戲（有 name 與 pkg 的 games.<id>） */
+    fun gameDefs(): List<GameDef> = try {
+        val g = manifest.optJSONObject("games") ?: JSONObject()
+        g.keys().asSequence().mapNotNull { id ->
+            val o = g.optJSONObject(id) ?: return@mapNotNull null
+            val pkg = o.optString("pkg", ""); val name = o.optString("name", "")
+            if (pkg.isEmpty() || name.isEmpty()) null
+            else GameDef(id, name, pkg, o.optString("desc", "範本包定義的遊戲：學習模式＋自動關彈窗／流程按鈕／廣告"))
+        }.toList()
+    } catch (e: Exception) { emptyList() }
+
+    /** 遊戲的其他參數（例如解謎設定） */
+    fun config(game: String, key: String): JSONObject? =
+        manifest.optJSONObject("games")?.optJSONObject(game)?.optJSONObject(key)
+}

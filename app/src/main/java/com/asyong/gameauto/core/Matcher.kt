@@ -34,11 +34,15 @@ object Matcher {
 
     fun init(ctx: Context) { appCtx = ctx.applicationContext }
 
+    /** 範本包更新後清掉快取，下次比對重新讀檔 */
+    @Synchronized
+    fun clearCache() { raw.clear(); scaled.clear() }
+
     @Synchronized
     private fun rawTpl(path: String): Gray? {
         raw[path]?.let { return it }
         return try {
-            appCtx.assets.open("$path.png").use { ins ->
+            (Pack.file("$path.png")?.inputStream() ?: appCtx.assets.open("$path.png")).use { ins ->
                 val bmp = BitmapFactory.decodeStream(ins)
                 val g = toGray(bmp)
                 bmp.recycle()
@@ -154,6 +158,10 @@ object Matcher {
         fun isBlue(h: Hit): Boolean {
             val c = meanRgb(h.cx, h.cy, h.w / 2, h.h / 2)
             return c[2] > c[0] + 40 && c[2] > c[1]
+        }
+        fun isRed(h: Hit): Boolean {
+            val c = meanRgb(h.cx, h.cy, h.w / 2, h.h / 2)
+            return c[0] > c[1] + 40 && c[0] > c[2] + 40
         }
     }
 

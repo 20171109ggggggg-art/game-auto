@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
+  "files": [],
+  "corner": [],
+  "games": {
+    "screwout": {
+      "rules": [],
+      "solver": {
+        "enabled": false,
+        "area": [0.05, 0.30, 0.95, 0.85],
+        "trays": [],
+        "buffer": [0.05, 0.22, 0.95, 0.28],
+        "buffer_slots": 5,
+        "min_free": 2,
+        "r_min": 0.012,
+        "r_max": 0.04,
+        "sat_min": 0.45,
+        "val_min": 0.35,
+        "colors": {
+          "red": [345, 12], "orange": [13, 35], "yellow": [36, 65], "green": [66, 160],
+          "cyan": [161, 195], "blue": [196, 250], "purple": [251, 300], "pink": [301, 344]
+        },
+        "swipe": [0.25, 0.60, 0.75, 0.60]
+      }
+    }
+  }
+}

@@ -159,6 +159,8 @@ class MainActivity : Activity() {
         if (Uploader.host().isNotEmpty()) {
             statusTv.append("\n上傳到電腦：成功 ${Uploader.okCount}、失敗 ${Uploader.failCount}" +
                 if (Uploader.lastError.isNotEmpty()) "（${Uploader.lastError}）" else "")
+            statusTv.append("\n範本包：v${com.asyong.gameauto.core.Pack.version}" +
+                com.asyong.gameauto.core.Pack.lastMessage.let { if (it.isNotEmpty()) "（$it）" else "" })
             statusTv.append("\n待補傳：${Uploader.pendingCount} 個" +
                 if (Uploader.droppedCount > 0) "（超過上限已丟棄 ${Uploader.droppedCount} 個）" else "")
         }

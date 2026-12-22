@@ -73,6 +73,7 @@ class AutoService : AccessibilityService(), Env {
         instance = this
         Matcher.init(this)
         Uploader.init(this)
+        Pack.init(this)
         ad = AdHandler(this, this)
         showOverlay()
         setOverlayVisible(false)
@@ -150,6 +151,25 @@ class AutoService : AccessibilityService(), Env {
     /** 目前畫面的元件是否只有遊戲本身（Unity 的「Game view」）——是的話就不是廣告 */
     override fun isGameViewOnly(): Boolean = ad.gameViewOnly()
 
+    override suspend fun swipe(x0: Int, y0: Int, x1: Int, y1: Int, ms: Long): Boolean {
+        val r = withTimeoutOrNull(ms + 5000) {
+            withContext(Dispatchers.Main) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    val p = Path().apply { moveTo(x0.toFloat(), y0.toFloat()); lineTo(x1.toFloat(), y1.toFloat()) }
+                    val g = GestureDescription.Builder()
+                        .addStroke(GestureDescription.StrokeDescription(p, 0, ms))
+                        .build()
+                    val ok = dispatchGesture(g, object : GestureResultCallback() {
+                        override fun onCompleted(d: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+                        override fun onCancelled(d: GestureDescription?) { if (cont.isActive) cont.resume(false) }
+                    }, null)
+                    if (!ok && cont.isActive) cont.resume(false)
+                }
+            }
+        }
+        return r ?: false
+    }
+
     override fun back() {
         performGlobalAction(GLOBAL_ACTION_BACK)
     }
@@ -166,6 +186,15 @@ class AutoService : AccessibilityService(), Env {
         restarts = 0
         launchLoop()
         updateOverlay("執行中：請切到支援的遊戲")
+        checkPack(force = true)
+    }
+
+    /** 背景檢查範本包（開始時、之後每 6 小時） */
+    private fun checkPack(force: Boolean = false) {
+        scope.launch(Dispatchers.IO) {
+            val updated = Pack.refreshIfDue(force)
+            if (updated || force) log.line(if (updated) "📦 ${Pack.lastMessage}" else "  ${Pack.lastMessage}")
+        }
     }
 
     private fun launchLoop() {
@@ -180,6 +209,7 @@ class AutoService : AccessibilityService(), Env {
                     log.line("⚠ 例外：${e.javaClass.simpleName} ${e.message}")
                 }
                 lastTickAt = SystemClock.uptimeMillis()
+                checkPack()
                 step = "等待下一輪"
                 val interval = current?.tickMs ?: 2000L
                 delay((interval - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(300))

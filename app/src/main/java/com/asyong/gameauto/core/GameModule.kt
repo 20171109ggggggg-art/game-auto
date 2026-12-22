@@ -13,6 +13,8 @@ interface Env {
     fun back()
     /** 目前畫面的元件是否只有遊戲本身（Game view），沒有任何廣告元件 */
     fun isGameViewOnly(): Boolean
+    /** 滑動（原始解析度座標），用來旋轉 3D 模型等 */
+    suspend fun swipe(x0: Int, y0: Int, x1: Int, y1: Int, ms: Long = 350): Boolean = false
 }
 
 /** 廣告模式中回到遊戲主畫面時，模組的判斷結果 */
@@ -31,7 +33,7 @@ enum class AdHome {
  * 每款遊戲一個模組。新增遊戲：
  *  1. 在 games/ 新增一個繼承 GameModule 的 object
  *  2. 模板圖放 assets/<id>/tpl/ 資料夾（png）
- *  3. 加進 Games.ALL，並在 AndroidManifest.xml 的 <queries> 加上遊戲套件名稱
+ *  3. 加進 Games.BUILTIN；或不寫程式，直接在範本包 manifest.json 的 games.<id> 加 name／pkg／rules（通用 PackGame）
  */
 abstract class GameModule {
     /** 英數代號，也是 assets 與記錄資料夾名稱 */

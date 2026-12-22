@@ -3,6 +3,12 @@
 
     <queries>
         <package android:name="com.mysterytag.berryfactory" />
+        <package android:name="net.happywit.screw.out.jam" />
+        <!-- 範本包新增的遊戲：能取得任何桌面 App 的啟動方式 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <uses-permission android:name="android.permission.INTERNET" />
