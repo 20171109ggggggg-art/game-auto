@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 8,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "screwout/tpl/start.png",
@@ -7,7 +7,9 @@
     "screwout/tpl/revive_free.png",
     "screwout/tpl/hammer.png",
     "screwout/tpl/revive_ad100.png",
-    "screwout/tpl/revive_coin190.png"
+    "screwout/tpl/revive_coin190.png",
+    "screwout/tpl/next_level.png",
+    "screwout/tpl/level_ad100.png"
   ],
   "corner": [],
   "games": {
@@ -71,6 +73,38 @@
           "cooldown_ms": 8000,
           "after": "清暫放格：看廣告",
           "after_count": 3
+        },
+        {
+          "name": "過關加倍：看廣告",
+          "kind": "ad",
+          "path": "screwout/tpl/level_ad100",
+          "ref": 1159,
+          "region": [
+            0.48,
+            0.58,
+            0.95,
+            0.72
+          ],
+          "th": 0.85,
+          "cooldown_ms": 8000,
+          "max_per_level": 1
+        },
+        {
+          "name": "下一關",
+          "kind": "tap",
+          "path": "screwout/tpl/next_level",
+          "ref": 1159,
+          "region": [
+            0.05,
+            0.58,
+            0.52,
+            0.72
+          ],
+          "th": 0.72,
+          "cooldown_ms": 5000,
+          "after": "過關加倍：看廣告",
+          "after_count": 1,
+          "new_level": true
         },
         {
           "name": "開始",

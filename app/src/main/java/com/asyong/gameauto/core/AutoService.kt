@@ -380,6 +380,14 @@ class AutoService : AccessibilityService(), Env {
         return pkg in set || pkg == "com.android.systemui"
     }
 
+    /** 其他 App 裡的廣告畫面（例：Meta 廣告在 com.facebook.katana 的 AudienceNetworkRemoteActivity 播放） */
+    fun isForeignAdActivity(pkg: String): Boolean {
+        val a = lastActivity
+        if (!a.startsWith("$pkg/")) return false
+        val c = a.substringAfter('/').lowercase()
+        return AD_ACTIVITY_HINTS.any { c.contains(it) }
+    }
+
     /** 遊戲畫面上是不是廣告 SDK 的畫面（前景類別名稱判斷） */
     override fun isAdActivity(gamePkg: String): Boolean {
         val a = lastActivity

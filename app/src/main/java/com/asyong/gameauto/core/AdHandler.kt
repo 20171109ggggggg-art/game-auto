@@ -130,6 +130,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     /** 進入廣告模式後是否真的看到過非遊戲畫面（確認廣告有出現） */
     private var adSeen = false
     private var leftGameTicks = 0
+    private var foreignAdLogged = false
     private var gameViewTicks = 0
     /** 最後一次看到倒數文字的時間；左上角 ✕ 很容易是倒數膠囊裡的 ✕，要很確定倒數結束才點 */
     private var lastCountdownAt = 0L
@@ -250,7 +251,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         wasCounting = false
         waitTextSeen = null
         adSeen = false
-        leftGameTicks = 0
+        leftGameTicks = 0; foreignAdLogged = false
         gameViewTicks = 0
         lastCountdownAt = 0
         coolUntil.clear(); tapRound.clear(); everTapped.clear()
@@ -308,7 +309,12 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             if (lastPkgSeen != null) env.log.line("  前景切換：$lastPkgSeen → $pkg（${sec}s）")
             lastPkgSeen = pkg
         }
-        if (pkg != g.pkg && pkg !in EXTERNAL_PKGS) {
+        val foreignAd = pkg != g.pkg && (env as? AutoService)?.isForeignAdActivity(pkg) == true
+        if (foreignAd && leftGameTicks == 0 && !foreignAdLogged) {
+            foreignAdLogged = true
+            env.log.line("  廣告在其他 App 裡播放（${(env as? AutoService)?.lastActivity}），照一般廣告處理")
+        }
+        if (pkg != g.pkg && pkg !in EXTERNAL_PKGS && !foreignAd) {
             leftGameTicks++
             if (leftGameTicks == 1) env.log.line("  前景是其他 App（$pkg），暫停廣告處理，不在其他 App 點擊")
             env.status("前景是其他 App，暫停廣告處理")
