@@ -7,6 +7,7 @@ import com.asyong.gameauto.core.Env
 import com.asyong.gameauto.core.Matcher
 import com.asyong.gameauto.core.Pack
 import com.asyong.gameauto.core.PackGame
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.PI
@@ -49,11 +50,12 @@ object ScrewOut : PackGame(
     private var probeSig: String? = null
     private var probeDone = false
     private var probeTaps = 0
+    private val failCount = HashMap<String, Int>()   // 同一顆點不掉的次數 → 越來越久不再點
 
     override fun reset() {
         super.reset()
         lastTap = null; blocked.clear(); stuckTicks = 0; rotations = 0; lastProgressAt = 0
-        endProbe(); probeDone = false
+        endProbe(); probeDone = false; failCount.clear()
         lastMarkShot = 0; okByColor.clear(); failByColor.clear()
     }
 
@@ -67,7 +69,7 @@ object ScrewOut : PackGame(
     override fun newLevel() {
         super.newLevel()
         blocked.clear(); lastTap = null; stuckTicks = 0; rotations = 0
-        endProbe(); probeDone = false
+        endProbe(); probeDone = false; failCount.clear()
     }
 
     private fun endProbe() { probeQueue.clear(); probeColor = null; probeSig = null; probeTaps = 0 }
@@ -105,10 +107,13 @@ object ScrewOut : PackGame(
         lastTap?.let { t ->
             val still = screws.any { hypot((it.x - t.x).toDouble(), (it.y - t.y).toDouble()) < t.r * 1.2 && it.color == t.color }
             if (still) {
-                blocked[key(t)] = now + 30_000
+                val n = (failCount[key(t)] ?: 0) + 1
+                failCount[key(t)] = n
+                val sec = minOf(300, 30 shl minOf(n - 1, 4))
+                blocked[key(t)] = now + sec * 1000L
                 failByColor[t.color] = (failByColor[t.color] ?: 0) + 1
                 stuckTicks++
-                env.log.line("    ✖ ${t.color} (${t.x},${t.y}) 沒拔掉，30 秒內不再點")
+                env.log.line("    ✖ ${t.color} (${t.x},${t.y}) 沒拔掉（第 $n 次），$sec 秒內不再點")
             } else {
                 okByColor[t.color] = (okByColor[t.color] ?: 0) + 1
                 lastProgressAt = now; stuckTicks = 0; rotations = 0; probeDone = false
@@ -122,12 +127,13 @@ object ScrewOut : PackGame(
 
         // 探測中：盒子狀態有變（多一顆／換盒子）＝剛剛那一點有點到螺絲
         val sig = trayInfo.joinToString("/") { "${it.first}${it.second}" }
-        if (probeSig != null) {
+        val sigOk = trayInfo.all { it.first != null }
+        if (probeSig != null && sigOk) {
             if (sig != probeSig) {
                 env.log.line("    ✔ 探測點到 ${probeColor} 螺絲了（試了 $probeTaps 點），盒子 $sig")
                 okByColor[probeColor ?: "?"] = (okByColor[probeColor ?: "?"] ?: 0) + 1
                 inc("探測拔螺絲")
-                endProbe(); probeDone = false
+                endProbe(); probeDone = false; failCount.clear()
                 lastProgressAt = now; stuckTicks = 0; rotations = 0
             } else probeSig = null
         }
@@ -153,17 +159,23 @@ object ScrewOut : PackGame(
         }
 
         val pick = candidates.minByOrNull { it.y }
-        if (pick != null && probeQueue.isNotEmpty()) endProbe()
-        if (pick == null && probeQueue.isNotEmpty()) {
-            val p = probeQueue.removeFirst()
-            probeTaps++
+        // 探測中如果冒出可點的螺絲就先點，探測只是暫停（不重來），沒點掉會接著剩下的點繼續試
+        if (pick == null && probeQueue.isNotEmpty() && probeSig == null && sigOk) {
+            val batch = cfg.optInt("probe_batch", 3)
             probeSig = sig
-            if (probeTaps == 1 || probeTaps % 10 == 0) env.log.line("  探測 ${probeColor}：試點 (${p[0]},${p[1]})（第 $probeTaps 點，剩 ${probeQueue.size} 點）")
+            var n = 0
+            while (n < batch && probeQueue.isNotEmpty()) {
+                val p = probeQueue.removeFirst()
+                probeTaps++; n++
+                if (probeTaps == 1 || probeTaps % 15 == 0) env.log.line("  探測 ${probeColor}：試點 (${p[0]},${p[1]})（第 $probeTaps 點，剩 ${probeQueue.size} 點）")
+                env.tap(p[0], p[1])
+                if (n < batch) delay(cfg.optLong("probe_gap_ms", 250))
+            }
             env.status("探測同色螺絲：第 $probeTaps 點，剩 ${probeQueue.size}")
-            env.tap(p[0], p[1])
             if (probeQueue.isEmpty()) { probeDone = true; env.log.line("  探測 ${probeColor} 試完 $probeTaps 點都沒點到"); lastProgressAt = now - 3_000 }
             return
         }
+        if (pick == null && probeQueue.isNotEmpty()) return   // 盒子正在換（讀不到顏色），等下一輪再判斷
         if (pick != null) {
             env.log.line("  點螺絲 ${pick.color} 於 (${pick.x},${pick.y})（盒子 $trayText，畫面上 ${screws.size} 顆、可點 ${candidates.size} 顆）")
             env.tap(pick.x, pick.y)
