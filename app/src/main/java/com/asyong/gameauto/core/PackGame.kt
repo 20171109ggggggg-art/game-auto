@@ -90,6 +90,7 @@ open class PackGame(
                 val h = ruleHit(scr, r) ?: continue
                 lastRuleTap[r.name] = now
                 perLevel[r.name] = (perLevel[r.name] ?: 0) + 1
+                for (n in r.resets) perLevel[n] = 0
                 val what = when (kind) { "close" -> "關閉彈窗"; "ad" -> "看廣告"; else -> "點" }
                 env.log.line("${if (kind == "ad") "▶" else "✔"} $what「${r.name}」（${"%.2f".format(h.score)}）於 (${h.cx},${h.cy})")
                 env.log.shot(scr.bmp, "${kind}_${r.name}")

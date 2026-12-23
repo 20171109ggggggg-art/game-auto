@@ -61,6 +61,8 @@ object Pack {
         /** 要等另一條規則這關已經點了 afterCount 次才可以點（例：看廣告 3 次都沒用才花金幣） */
         val after: String,
         val afterCount: Int,
+        /** 點了這個按鈕後，把這些規則（逗號分隔）的本關次數歸零（例：花金幣後，看廣告次數重新算 3 次） */
+        val resets: List<String> = emptyList(),
     )
 
     private lateinit var dir: File
@@ -208,6 +210,7 @@ object Pack {
                 o.optBoolean("new_level", false),
                 o.optString("after", ""),
                 o.optInt("after_count", 0),
+                o.optString("resets", "").split(',').map { it.trim() }.filter { it.isNotEmpty() },
             )
         }
     } catch (e: Exception) { emptyList() }
