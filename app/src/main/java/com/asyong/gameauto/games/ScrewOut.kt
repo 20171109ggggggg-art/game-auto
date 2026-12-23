@@ -43,10 +43,17 @@ object ScrewOut : PackGame(
     private var stuckTicks = 0
     private var rotations = 0
     private var lastProgressAt = 0L
+    // 探測模式：螺絲跟零件同色（例：黃螺絲在黃色零件上）時顏色分不出來，在同色區塊上逐點試點，看盒子有沒有多一顆
+    private var probeQueue = ArrayDeque<IntArray>()
+    private var probeColor: String? = null
+    private var probeSig: String? = null
+    private var probeDone = false
+    private var probeTaps = 0
 
     override fun reset() {
         super.reset()
         lastTap = null; blocked.clear(); stuckTicks = 0; rotations = 0; lastProgressAt = 0
+        endProbe(); probeDone = false
         lastMarkShot = 0; okByColor.clear(); failByColor.clear()
     }
 
@@ -60,7 +67,10 @@ object ScrewOut : PackGame(
     override fun newLevel() {
         super.newLevel()
         blocked.clear(); lastTap = null; stuckTicks = 0; rotations = 0
+        endProbe(); probeDone = false
     }
+
+    private fun endProbe() { probeQueue.clear(); probeColor = null; probeSig = null; probeTaps = 0 }
 
     override fun onEnterLevel(now: Long) { lastProgressAt = now }
 
@@ -101,7 +111,7 @@ object ScrewOut : PackGame(
                 env.log.line("    ✖ ${t.color} (${t.x},${t.y}) 沒拔掉，30 秒內不再點")
             } else {
                 okByColor[t.color] = (okByColor[t.color] ?: 0) + 1
-                lastProgressAt = now; stuckTicks = 0; rotations = 0
+                lastProgressAt = now; stuckTicks = 0; rotations = 0; probeDone = false
                 inc("拔螺絲")
                 okSinceRotate++
                 env.log.line("    ✔ ${t.color} (${t.x},${t.y}) 拔掉了")
@@ -109,6 +119,18 @@ object ScrewOut : PackGame(
         }
         lastTap = null
         blocked.entries.removeAll { it.value < now }
+
+        // 探測中：盒子狀態有變（多一顆／換盒子）＝剛剛那一點有點到螺絲
+        val sig = trayInfo.joinToString("/") { "${it.first}${it.second}" }
+        if (probeSig != null) {
+            if (sig != probeSig) {
+                env.log.line("    ✔ 探測點到 ${probeColor} 螺絲了（試了 $probeTaps 點），盒子 $sig")
+                okByColor[probeColor ?: "?"] = (okByColor[probeColor ?: "?"] ?: 0) + 1
+                inc("探測拔螺絲")
+                endProbe(); probeDone = false
+                lastProgressAt = now; stuckTicks = 0; rotations = 0
+            } else probeSig = null
+        }
 
         // 盒子已經裝滿 3 顆（正在換盒子）就不要再點這個顏色，不然會掉進暫放格
         val holes = cfg.optJSONArray("box_holes")?.length() ?: 3
@@ -131,6 +153,17 @@ object ScrewOut : PackGame(
         }
 
         val pick = candidates.minByOrNull { it.y }
+        if (pick != null && probeQueue.isNotEmpty()) endProbe()
+        if (pick == null && probeQueue.isNotEmpty()) {
+            val p = probeQueue.removeFirst()
+            probeTaps++
+            probeSig = sig
+            if (probeTaps == 1 || probeTaps % 10 == 0) env.log.line("  探測 ${probeColor}：試點 (${p[0]},${p[1]})（第 $probeTaps 點，剩 ${probeQueue.size} 點）")
+            env.status("探測同色螺絲：第 $probeTaps 點，剩 ${probeQueue.size}")
+            env.tap(p[0], p[1])
+            if (probeQueue.isEmpty()) { probeDone = true; env.log.line("  探測 ${probeColor} 試完 $probeTaps 點都沒點到"); lastProgressAt = now - 3_000 }
+            return
+        }
         if (pick != null) {
             env.log.line("  點螺絲 ${pick.color} 於 (${pick.x},${pick.y})（盒子 $trayText，畫面上 ${screws.size} 顆、可點 ${candidates.size} 顆）")
             env.tap(pick.x, pick.y)
@@ -144,6 +177,19 @@ object ScrewOut : PackGame(
             val nDir = cfg.optJSONArray("swipes")?.length() ?: 0
             val before = cfg.optInt("rotate_before_fill", 2)
             val any = screws.filter { blocked[key(it)] == null }
+            // 轉了幾次還是找不到 → 先在「跟盒子同色的大區塊」上逐點試點（螺絲可能跟零件同色，顏色分不出來）
+            if (rotations >= before && !probeDone && cfg.optBoolean("probe", true) && trayNames.isNotEmpty()) {
+                val pts = probePoints(bmp, cfg, trayNames)
+                if (pts.second.isNotEmpty()) {
+                    probeColor = pts.first
+                    probeQueue = ArrayDeque(pts.second)
+                    probeTaps = 0
+                    env.log.line("  找不到可點的螺絲 → 探測模式：在 ${pts.first} 色區塊上逐點試點，共 ${pts.second.size} 點")
+                    markShot(env, bmp, trays, screws, trayNames, cfg, "solver_probe")
+                    return
+                }
+                probeDone = true
+            }
             if (rotations >= before && any.isNotEmpty() && cfg.optBoolean("fill_buffer", true)) {
                 val common = any.groupBy { it.color }.maxByOrNull { it.value.size }!!.value
                 val p2 = common.minByOrNull { it.y }!!
@@ -175,9 +221,47 @@ object ScrewOut : PackGame(
                 env.log.line("⚠ 解謎 60 秒沒進展（盒子 ${trays.joinToString("/") { it ?: "－" }}，畫面 ${screws.size} 顆），截圖等待")
                 markShot(env, bmp, trays, screws, trayNames, cfg, "solver_stuck")
                 lastProgressAt = now
-                rotations = 0
+                rotations = 0; probeDone = false
             }
         }
+    }
+
+    /** 跟盒子同色的區塊上排網格點（點在顏色範圍內才算），回傳（顏色, 點） */
+    private fun probePoints(bmp: Bitmap, cfg: JSONObject, colors: Set<String>): Pair<String, List<IntArray>> {
+        refs(cfg)
+        val W = bmp.width; val H = bmp.height
+        val a = cfg.optJSONArray("area")
+        val ax0 = ((a?.optDouble(0) ?: 0.0) * W).toInt(); val ay0 = ((a?.optDouble(1) ?: 0.25) * H).toInt()
+        val ax1 = ((a?.optDouble(2) ?: 1.0) * W).toInt(); val ay1 = ((a?.optDouble(3) ?: 0.82) * H).toInt()
+        val step = max(8, (cfg.optDouble("probe_step", 34.0) * W / 1220.0).toInt())
+        val maxD = cfg.optDouble("probe_dist", 40.0)
+        val ex = cfg.optJSONArray("exclude")
+        val maxN = cfg.optInt("probe_max", 120)
+        var best: Pair<String, List<IntArray>> = "" to emptyList()
+        for (c in colors) {
+            val refsC = screwRefs.filter { it.first == c }.map { it.second }
+            if (refsC.isEmpty()) continue
+            val pts = ArrayList<IntArray>()
+            var y = ay0 + step / 2
+            var row = 0
+            while (y < ay1) {
+                var x = ax0 + step / 2 + (if (row % 2 == 1) step / 2 else 0)
+                while (x < ax1) {
+                    val fx = x.toDouble() / W; val fy = y.toDouble() / H
+                    var skip = false
+                    if (ex != null) for (j in 0 until ex.length()) { val e = ex.getJSONArray(j); if (fx >= e.getDouble(0) && fx <= e.getDouble(2) && fy >= e.getDouble(1) && fy <= e.getDouble(3)) skip = true }
+                    if (!skip) {
+                        val px = bmp.getPixel(x, y)
+                        val l = lab((px shr 16) and 255, (px shr 8) and 255, px and 255)
+                        if (refsC.any { dist(l, it) < maxD }) pts.add(intArrayOf(x, y))
+                    }
+                    x += step
+                }
+                y += step; row++
+            }
+            if (pts.size > best.second.size) best = c to pts
+        }
+        return best.first to best.second.take(maxN)
     }
 
     private fun key(s: Screw) = "${s.x / 30},${s.y / 30}"
