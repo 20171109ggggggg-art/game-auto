@@ -157,6 +157,33 @@ object Pack {
         return Tpl(o.getString("path"), o.optDouble("ref", 720.0).toFloat(), reg)
     }
 
+    /**
+     * 程式內建範本的覆寫："tpl_override": { "berry/tpl/get_green": { "ref": 1159, "region": [..4..], "th_adjust": 0.03 } }
+     * 圖檔本身要換的話，把同路徑的 png 放進 files 就會優先用範本包的版本。
+     * th_adjust：比對分數加減（正數＝更容易過門檻），用來微調程式裡寫死的門檻。
+     */
+    @Volatile private var ovCacheVer = -1
+    private var ovCache: Map<String, Triple<Float?, FloatArray?, Float>> = emptyMap()
+    fun override(path: String): Triple<Float?, FloatArray?, Float>? {
+        val v = version
+        if (v != ovCacheVer) {
+            ovCache = try {
+                val o = manifest.optJSONObject("tpl_override") ?: JSONObject()
+                o.keys().asSequence().associateWith { k ->
+                    val e = o.getJSONObject(k)
+                    val r = e.optJSONArray("region")
+                    Triple(
+                        if (e.has("ref")) e.getDouble("ref").toFloat() else null,
+                        if (r != null && r.length() == 4) FloatArray(4) { r.getDouble(it).toFloat() } else null,
+                        e.optDouble("th_adjust", 0.0).toFloat(),
+                    )
+                }
+            } catch (e: Exception) { emptyMap() }
+            ovCacheVer = v
+        }
+        return ovCache[path]
+    }
+
     /** 範本包裡額外的廣告關閉鈕（label, 模板, 門檻） */
     fun corner(): List<Triple<String, Tpl, Float>> = try {
         val a = manifest.optJSONArray("corner") ?: JSONArray()

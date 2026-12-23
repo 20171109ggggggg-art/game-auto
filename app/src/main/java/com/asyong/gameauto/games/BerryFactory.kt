@@ -216,9 +216,41 @@ object BerryFactory : GameModule() {
         scr.find("main_hammer", MAIN_HAMMER).score >= TH_BUTTON ||
         scr.find("welcome_x", WELCOME_X).score >= TH_BUTTON ||
         scr.find("loading", LOADING).score >= 0.80f ||
-        scr.find("claim", CLAIM).let { it.score >= TH_BUTTON && scr.isGreen(it) }
+        scr.find("claim", CLAIM).let { it.score >= TH_BUTTON && scr.isGreen(it) } ||
+        packHome(scr)
+
+    // 範本包 games.berry.rules：新彈窗 ✕（close）、其他要點的按鈕（tap），每日排程任務可以直接加，不用改程式
+    private val packTapAt = HashMap<String, Long>()
+    private fun packRuleHit(scr: Matcher.Screen, r: com.asyong.gameauto.core.Pack.Rule): com.asyong.gameauto.core.Hit? {
+        val h = scr.find(r.name, r.tpl)
+        if (h.score < r.th) return null
+        when (r.color) {
+            "green" -> if (!scr.isGreen(h)) return null
+            "blue" -> if (!scr.isBlue(h)) return null
+            "red" -> if (!scr.isRed(h)) return null
+        }
+        return h
+    }
+    private suspend fun packRules(env: Env, scr: Matcher.Screen): Boolean {
+        val now = SystemClock.uptimeMillis()
+        for (r in com.asyong.gameauto.core.Pack.rules(id)) {
+            if (r.kind != "close" && r.kind != "tap") continue
+            if (now - (packTapAt[r.name] ?: 0L) < r.cooldownMs) continue
+            val h = packRuleHit(scr, r) ?: continue
+            packTapAt[r.name] = now
+            env.log.line("✔ 範本包規則「${r.name}」（${f(h.score)}）於 (${h.cx},${h.cy})")
+            env.log.shot(scr.bmp, "pack_${r.name}")
+            env.tap(h.cx, h.cy)
+            env.status("範本包：${r.name}")
+            delay(1500)
+            return true
+        }
+        return false
+    }
+    private fun packHome(scr: Matcher.Screen) = com.asyong.gameauto.core.Pack.rules(id).any { packRuleHit(scr, it) != null }
 
     override suspend fun tick(env: Env, scr: Matcher.Screen) {
+        if (packRules(env, scr)) return
         val wh = scr.find("warehouse", WAREHOUSE)
         if (wh.score < TH_HOME) {
             // 寶箱開完的 REWARD OVERVIEW → 綠色 CLAIM

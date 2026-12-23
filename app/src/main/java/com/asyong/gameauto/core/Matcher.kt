@@ -111,7 +111,10 @@ object Matcher {
         }
 
         /** 回傳最佳比對；模板不存在或區域太小時分數為 0 */
-        fun find(name: String, t: Tpl): Hit {
+        fun find(name: String, t0: Tpl): Hit {
+            val ov = Pack.override(t0.path)
+            val t = if (ov == null) t0 else Tpl(t0.path, ov.first ?: t0.refWidth, ov.second ?: t0.region)
+            val adj = ov?.third ?: 0f
             val r = t.region
             val x0 = (r[0] * work.w).toInt().coerceIn(0, work.w)
             val y0 = (r[1] * work.h).toInt().coerceIn(0, work.h)
@@ -128,6 +131,7 @@ object Matcher {
                         (g.w * k).roundToInt(), (g.h * k).roundToInt())
                 }
             }
+            if (adj != 0f && best.score > 0f) best = best.copy(score = best.score + adj)
             return best
         }
 

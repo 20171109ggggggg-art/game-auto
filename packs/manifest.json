@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "common/tpl/skip_pangle_ring_tr.png",
@@ -663,6 +663,10 @@
         "probe_dist": 50,
         "probe_max": 120
       }
+    },
+    "berry": {
+      "rules": []
     }
-  }
+  },
+  "tpl_override": {}
 }
