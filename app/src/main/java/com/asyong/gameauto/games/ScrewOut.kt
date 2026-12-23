@@ -37,6 +37,15 @@ object ScrewOut : PackGame(
 ) {
     private data class Screw(val x: Int, val y: Int, val r: Int, val color: String)
     private var lastTap: Screw? = null
+    // 點下去當時的盒子／暫放格狀態，用來判斷螺絲飛去哪裡（進盒子＝顏色對；進暫放格＝顏色錯或刻意放）
+    private var tapTrays: List<Pair<String?, Int>> = emptyList()
+    private var tapBuf = -1
+    private var tapDump = false
+    private var curTrays: List<Pair<String?, Int>> = emptyList()
+    private var curBuf = -1
+    private val boxByColor = HashMap<String, Int>()
+    private val bufByColor = HashMap<String, Int>()
+    private fun setTap(sc: Screw, dump: Boolean) { lastTap = sc; tapTrays = curTrays; tapBuf = curBuf; tapDump = dump }
     private var lastMarkShot = 0L
     private val okByColor = HashMap<String, Int>()
     private val failByColor = HashMap<String, Int>()
@@ -56,14 +65,16 @@ object ScrewOut : PackGame(
         super.reset()
         lastTap = null; blocked.clear(); stuckTicks = 0; rotations = 0; lastProgressAt = 0
         endProbe(); probeDone = false; failCount.clear()
-        lastMarkShot = 0; okByColor.clear(); failByColor.clear()
+        lastMarkShot = 0; okByColor.clear(); failByColor.clear(); boxByColor.clear(); bufByColor.clear()
     }
 
     override fun summary(): String {
         val base = super.summary()
         if (okByColor.isEmpty() && failByColor.isEmpty()) return base
         val cols = (okByColor.keys + failByColor.keys).toSortedSet()
-        return base + "；解謎 " + cols.joinToString("、") { "$it ${okByColor[it] ?: 0}/${(okByColor[it] ?: 0) + (failByColor[it] ?: 0)}" }
+        val c2 = (boxByColor.keys + bufByColor.keys).toSortedSet()
+        return base + "；解謎 " + cols.joinToString("、") { "$it ${okByColor[it] ?: 0}/${(okByColor[it] ?: 0) + (failByColor[it] ?: 0)}" } +
+            (if (c2.isEmpty()) "" else "；顏色正確（進盒子/進暫放格）" + c2.joinToString("、") { "$it ${boxByColor[it] ?: 0}/${bufByColor[it] ?: 0}" })
     }
 
     override fun newLevel() {
@@ -102,6 +113,8 @@ object ScrewOut : PackGame(
         val trays = trayInfo.map { it.first }
         val fills = trayInfo.map { it.second }
         val screws = findScrews(bmp, cfg)
+        val buf = bufferCount(bmp, cfg)
+        curTrays = trayInfo; curBuf = buf
 
         // 上一顆點完還在原地 → 沒拔掉（被擋住或認錯）
         lastTap?.let { t ->
@@ -119,7 +132,18 @@ object ScrewOut : PackGame(
                 lastProgressAt = now; stuckTicks = 0; rotations = 0; probeDone = false
                 inc("拔螺絲")
                 okSinceRotate++
-                env.log.line("    ✔ ${t.color} (${t.x},${t.y}) 拔掉了")
+                // 飛去哪裡：暫放格多一顆＝進暫放格；盒子數量變多或換盒子＝進盒子
+                val toBuf = tapBuf >= 0 && buf > tapBuf
+                val toBox = !toBuf && tapTrays.isNotEmpty() && trayInfo.all { it.first != null } &&
+                    (trayInfo.map { it.first } != tapTrays.map { it.first } || trayInfo.sumOf { it.second } > tapTrays.sumOf { it.second })
+                val where = when {
+                    toBuf && tapDump -> "進暫放格（刻意放）"
+                    toBuf -> { bufByColor[t.color] = (bufByColor[t.color] ?: 0) + 1; inc("顏色認錯"); "⚠ 進了暫放格（顏色認錯，盒子 ${tapTrays.joinToString("/") { "${it.first}${it.second}" }}，暫放 $tapBuf→$buf）" }
+                    toBox -> { if (!tapDump) boxByColor[t.color] = (boxByColor[t.color] ?: 0) + 1; "進盒子" }
+                    else -> "去向不明（暫放 $tapBuf→$buf）"
+                }
+                env.log.line("    ✔ ${t.color} (${t.x},${t.y}) 拔掉了 → $where")
+                if (toBuf && !tapDump) env.log.shot(bmp, "wrong_color_${t.color}")
             }
         }
         lastTap = null
@@ -179,7 +203,7 @@ object ScrewOut : PackGame(
         if (pick != null) {
             env.log.line("  點螺絲 ${pick.color} 於 (${pick.x},${pick.y})（盒子 $trayText，畫面上 ${screws.size} 顆、可點 ${candidates.size} 顆）")
             env.tap(pick.x, pick.y)
-            lastTap = pick
+            setTap(pick, false)
             return
         }
 
@@ -196,7 +220,7 @@ object ScrewOut : PackGame(
                 val p2 = common.minByOrNull { it.y }!!
                 env.log.line("  沒有同色螺絲（盒子 $trayText），轉了 $rotations 次 → 隨便點 ${p2.color} (${p2.x},${p2.y}) 放進暫放格")
                 env.tap(p2.x, p2.y)
-                lastTap = p2
+                setTap(p2, true)
                 inc("放暫放格")
                 return
             }
@@ -217,7 +241,7 @@ object ScrewOut : PackGame(
                 val p2 = common.minByOrNull { it.y }!!
                 env.log.line("  沒有同色螺絲（盒子 $trayText），轉了 $rotations 次還是沒有 → 點 ${p2.color} (${p2.x},${p2.y}) 放進暫放格（塞滿會跳看廣告加盒子）")
                 env.tap(p2.x, p2.y)
-                lastTap = p2
+                setTap(p2, true)
                 inc("放暫放格")
                 return
             }
@@ -337,6 +361,27 @@ object ScrewOut : PackGame(
     private fun median(v: IntArray, n: Int): Int { val a = v.copyOf(n); a.sort(); return a[n / 2] }
 
     /** 4 個盒子：顏色名稱（灰色未解鎖＝null）＋已裝幾顆（洞不是空洞的顏色＝有螺絲） */
+    /** 暫放格（盒子下面那排洞）已經放了幾顆；讀不到回傳 -1 */
+    private fun bufferCount(bmp: Bitmap, cfg: JSONObject): Int {
+        val xs = cfg.optJSONArray("buffer_x") ?: return -1
+        val fy = cfg.optDouble("buffer_y", 0.221)
+        val emptyLab = cfg.optJSONArray("hole_empty")?.let { lab(it.getInt(0), it.getInt(1), it.getInt(2)) } ?: return -1
+        val holeDist = cfg.optDouble("hole_dist", 25.0)
+        val w = bmp.width; val h = bmp.height
+        val rad = max(2, (6 * w / 1220.0).toInt())
+        var n = 0
+        for (i in 0 until xs.length()) {
+            val hx = (xs.getDouble(i) * w).toInt(); val hy = (fy * h).toInt()
+            val R = IntArray(4 * rad * rad + 4); val G = IntArray(R.size); val B = IntArray(R.size); var m = 0
+            for (yy in hy - rad until hy + rad) for (xx in hx - rad until hx + rad) {
+                if (xx < 0 || yy < 0 || xx >= w || yy >= h || m >= R.size) continue
+                val c = bmp.getPixel(xx, yy); R[m] = (c shr 16) and 255; G[m] = (c shr 8) and 255; B[m] = c and 255; m++
+            }
+            if (m > 0 && dist(lab(median(R, m), median(G, m), median(B, m)), emptyLab) > holeDist) n++
+        }
+        return n
+    }
+
     private fun trayColors(bmp: Bitmap, cfg: JSONObject): List<Pair<String?, Int>> {
         refs(cfg)
         val w = bmp.width; val h = bmp.height
