@@ -185,12 +185,22 @@ object ScrewOut : PackGame(
 
         // 沒得點：先換方向轉幾次；還是沒有 → 隨便點一顆（放進暫放格）。
         // 暫放格塞滿時遊戲會跳出「看廣告：多一個盒子＋清空暫放格」，由範本包的 ad 規則去點（使用者 2026-12-22 指定的玩法）
-        if (now - lastProgressAt > 5_000) {
+        if (now - lastProgressAt > cfg.optLong("idle_ms", 5_000)) {
             val nDir = cfg.optJSONArray("swipes")?.length() ?: 0
             val before = cfg.optInt("rotate_before_fill", 2)
             val any = screws.filter { blocked[key(it)] == null }
             // 轉了幾次還是找不到 → 先在「跟盒子同色的大區塊」上逐點試點（螺絲可能跟零件同色，顏色分不出來）
-            if (rotations >= before && !probeDone && cfg.optBoolean("probe", true) && trayNames.isNotEmpty()) {
+            // 使用者 2026-12-23：找不到就先隨便點一顆再看；探測只在畫面上完全沒有可點的螺絲時才用
+            if (rotations >= before && any.isNotEmpty() && cfg.optBoolean("fill_buffer", true)) {
+                val common = any.groupBy { it.color }.maxByOrNull { it.value.size }!!.value
+                val p2 = common.minByOrNull { it.y }!!
+                env.log.line("  沒有同色螺絲（盒子 $trayText），轉了 $rotations 次 → 隨便點 ${p2.color} (${p2.x},${p2.y}) 放進暫放格")
+                env.tap(p2.x, p2.y)
+                lastTap = p2
+                inc("放暫放格")
+                return
+            }
+            if (rotations >= cfg.optInt("probe_after", 3) && any.isEmpty() && !probeDone && cfg.optBoolean("probe", true) && trayNames.isNotEmpty()) {
                 val pts = probePoints(bmp, cfg, trayNames)
                 if (pts.second.isNotEmpty()) {
                     probeColor = pts.first
