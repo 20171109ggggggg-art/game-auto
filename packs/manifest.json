@@ -1,17 +1,45 @@
 {
-  "version": 9,
+  "version": 10,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
-    "screwout/tpl/start.png",
-    "screwout/tpl/xmas_x.png",
-    "screwout/tpl/revive_free.png",
+    "common/tpl/skip_pangle_ring_tr.png",
+    "common/tpl/x_gray_circle_tr.png",
     "screwout/tpl/hammer.png",
+    "screwout/tpl/level_ad100.png",
+    "screwout/tpl/next_level.png",
     "screwout/tpl/revive_ad100.png",
     "screwout/tpl/revive_coin190.png",
-    "screwout/tpl/next_level.png",
-    "screwout/tpl/level_ad100.png"
+    "screwout/tpl/revive_free.png",
+    "screwout/tpl/start.png",
+    "screwout/tpl/unlock_box.png",
+    "screwout/tpl/xmas_x.png"
   ],
-  "corner": [],
+  "corner": [
+    {
+      "label": "右上灰圓 ✕（Pangle 結尾卡）",
+      "path": "common/tpl/x_gray_circle_tr",
+      "ref": 720,
+      "region": [
+        0.75,
+        0.0,
+        1.0,
+        0.12
+      ],
+      "th": 0.85
+    },
+    {
+      "label": "右上黃圈 »（Pangle 下一則）",
+      "path": "common/tpl/skip_pangle_ring_tr",
+      "ref": 720,
+      "region": [
+        0.75,
+        0.0,
+        1.0,
+        0.12
+      ],
+      "th": 0.85
+    }
+  ],
   "games": {
     "screwout": {
       "rules": [
@@ -471,6 +499,12 @@
             0.24,
             0.24,
             0.37
+          ],
+          [
+            0.84,
+            0.245,
+            0.97,
+            0.3
           ]
         ],
         "sat_min": 90,
