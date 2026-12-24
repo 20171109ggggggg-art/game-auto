@@ -85,8 +85,12 @@ open class PackGame(
             for (r in rules) {
                 if (r.kind != kind) continue
                 if (now - (lastRuleTap[r.name] ?: 0) < r.cooldownMs) continue
-                if (r.maxPerLevel > 0 && (perLevel[r.name] ?: 0) >= r.maxPerLevel) continue
-                if (r.after.isNotEmpty() && (perLevel[r.after] ?: 0) < r.afterCount) continue
+                val ov = ruleOverride(env, scr, r)
+                if (ov == false) continue
+                if (ov != true) {
+                    if (r.maxPerLevel > 0 && (perLevel[r.name] ?: 0) >= r.maxPerLevel) continue
+                    if (r.after.isNotEmpty() && (perLevel[r.after] ?: 0) < r.afterCount) continue
+                }
                 val h = ruleHit(scr, r) ?: continue
                 lastRuleTap[r.name] = now
                 perLevel[r.name] = (perLevel[r.name] ?: 0) + 1
@@ -156,6 +160,12 @@ open class PackGame(
         for (i in sig.indices) d += abs(sig[i] - prev[i])
         return d / sig.size > 6
     }
+
+    /**
+     * 遊戲模組可以臨時改變某條規則能不能點：null＝照範本包的 max_per_level／after 判斷；
+     * false＝這輪不點；true＝可以點（略過 max_per_level／after，冷卻照算）
+     */
+    protected open fun ruleOverride(env: Env, scr: Matcher.Screen, r: Pack.Rule): Boolean? = null
 
     /** 進入關卡時呼叫 */
     protected open fun onEnterLevel(now: Long) {}

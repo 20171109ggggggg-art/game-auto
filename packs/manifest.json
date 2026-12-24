@@ -1,11 +1,12 @@
 {
-  "version": 19,
+  "version": 20,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "common/tpl/skip_pangle_ring_tr.png",
     "common/tpl/skip_unity_tl.png",
     "common/tpl/x_gray_circle_tr.png",
     "common/tpl/x_inmobi_close_pill.png",
+    "screwout/tpl/coin_digits.png",
     "screwout/tpl/hammer.png",
     "screwout/tpl/level_ad100.png",
     "screwout/tpl/next_level.png",
@@ -499,6 +500,21 @@
               113,
               110,
               219
+            ],
+            [
+              146,
+              141,
+              254
+            ],
+            [
+              134,
+              129,
+              253
+            ],
+            [
+              148,
+              144,
+              254
             ]
           ]
         },
@@ -680,7 +696,7 @@
         ],
         "swipe_ms": 450,
         "rotate_every": 8,
-        "rotate_before_fill": 0,
+        "rotate_before_fill": 2,
         "fill_buffer": true,
         "close_px": 2,
         "sat_high": 170,
@@ -704,7 +720,13 @@
         "white_texture": [
           35,
           160
-        ]
+        ],
+        "coin": {
+          "ad": "清暫放格：看廣告",
+          "spend": "清暫放格：花190金幣",
+          "spend_above": 1000,
+          "ad_below": 200
+        }
       }
     },
     "berry": {

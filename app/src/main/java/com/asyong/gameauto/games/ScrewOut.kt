@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import com.asyong.gameauto.core.Env
+import com.asyong.gameauto.core.Gray
 import com.asyong.gameauto.core.Matcher
 import com.asyong.gameauto.core.Pack
 import com.asyong.gameauto.core.PackGame
@@ -66,6 +67,7 @@ object ScrewOut : PackGame(
         lastTap = null; blocked.clear(); stuckTicks = 0; rotations = 0; lastProgressAt = 0
         endProbe(); probeDone = false; failCount.clear()
         lastMarkShot = 0; okByColor.clear(); failByColor.clear(); boxByColor.clear(); bufByColor.clear()
+        coins = -1; coinPrev = -1; spendMode = null
     }
 
     override fun summary(): String {
@@ -87,7 +89,123 @@ object ScrewOut : PackGame(
 
     override fun onEnterLevel(now: Long) { lastProgressAt = now }
 
+    // ─────────────────────────── 金幣 ───────────────────────────
+    // 使用者 2026-12-24：金幣超過 1000 → 暫放格塞滿時直接點左邊花 190；
+    // 花到少於 200 → 改回先點右邊 +100 廣告 3 次再花 190（中間 200~1000 維持目前的模式）
+    // 範本包 games.screwout.solver.coin：{"ad":廣告規則名稱,"spend":花金幣規則名稱,"spend_above":1000,"ad_below":200}
+    private var coins = -1          // 最近一次確認的金幣數（-1＝還不知道）
+    private var coinPrev = -1       // 關卡畫面上一次讀到的值（連續兩次一樣才採用，避免金幣動畫中讀錯）
+    private var spendMode: Boolean? = null   // true＝直接花金幣、false＝先看廣告、null＝還不知道金幣
+    private var coinScr: Matcher.Screen? = null
+    private var coinScrVal = -1
+
+    private fun noteCoins(env: Env, v: Int, cfg: JSONObject?) {
+        coins = v
+        val c = cfg?.optJSONObject("coin") ?: return
+        val above = c.optInt("spend_above", 1000); val below = c.optInt("ad_below", 200)
+        val old = spendMode
+        spendMode = when {
+            v > above -> true
+            v < below -> false
+            else -> old ?: false
+        }
+        if (spendMode != old) env.log.line(if (spendMode == true) "💰 金幣 $v > $above → 暫放格塞滿時直接花 190 清掉"
+            else "💰 金幣 $v${if (v < below) " < $below" else ""} → 暫放格塞滿時先看 3 次 +100 廣告再花 190")
+    }
+
+    override fun ruleOverride(env: Env, scr: Matcher.Screen, r: Pack.Rule): Boolean? {
+        val cfg = Pack.config(id, "solver") ?: return null
+        val c = cfg.optJSONObject("coin") ?: return null
+        val isAd = r.name == c.optString("ad"); val isSpend = r.name == c.optString("spend")
+        if (!isAd && !isSpend) return null
+        // 彈窗上方也看得到金幣（變暗），讀得到就直接用（同一張截圖只讀一次）
+        if (coinScr !== scr) { coinScr = scr; coinScrVal = readCoins(scr.bmp) ?: -1; if (coinScrVal >= 0) noteCoins(env, coinScrVal, cfg) }
+        return when (spendMode) {
+            true -> if (isAd) false else true
+            else -> null
+        }
+    }
+
+    /**
+     * 讀左上角金幣數字：白字取亮的像素 → 連通區塊 → 每個數字縮成 12×18 跟範本（screwout/tpl/coin_digits，0~9 橫排）比對。
+     * 被切到（碰到右邊界）、逗號後面不是 3 位數、比對差太多 → 回傳 null（金幣飛進來的動畫中常見）。
+     */
+    private fun readCoins(bmp: Bitmap): Int? {
+        val strip = Matcher.gray("screwout/tpl/coin_digits") ?: return null
+        if (strip.w < 120 || strip.h < 18) return null
+        val W = bmp.width; val H = bmp.height; val s = W / 1220.0
+        val x0 = (0.10 * W).toInt(); val x1 = (0.235 * W).toInt()
+        val y0 = (118 * s).toInt(); val y1 = min(H, (220 * s).toInt())
+        val rw = x1 - x0; val rh = y1 - y0
+        if (rw <= 0 || rh <= 0) return null
+        val px = IntArray(rw * rh); bmp.getPixels(px, 0, rw, x0, y0, rw, rh)
+        val mn = IntArray(px.size) { val c = px[it]; minOf((c shr 16) and 255, (c shr 8) and 255, c and 255) }
+        val srt = mn.copyOf(); srt.sort()
+        val thr = max(120, (0.78 * srt[min(srt.size - 1, (srt.size * 0.995).toInt())]).toInt())
+        val lab = IntArray(px.size) { if (mn[it] >= thr) 0 else -1 }
+        data class Comp(var x0: Int, var y0: Int, var x1: Int, var y1: Int, val pts: ArrayList<Int>)
+        val comps = ArrayList<Comp>()
+        val stack = ArrayDeque<Int>()
+        for (i in px.indices) {
+            if (lab[i] != 0) continue
+            val id = comps.size + 1; val cp = Comp(rw, rh, -1, -1, ArrayList()); comps.add(cp)
+            lab[i] = id; stack.addLast(i)
+            while (stack.isNotEmpty()) {
+                val q = stack.removeLast(); val qx = q % rw; val qy = q / rw
+                cp.pts.add(q)
+                if (qx < cp.x0) cp.x0 = qx; if (qx > cp.x1) cp.x1 = qx; if (qy < cp.y0) cp.y0 = qy; if (qy > cp.y1) cp.y1 = qy
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = qx + dx; val ny = qy + dy
+                    if (nx < 0 || ny < 0 || nx >= rw || ny >= rh) continue
+                    val j = ny * rw + nx
+                    if (lab[j] == 0) { lab[j] = id; stack.addLast(j) }
+                }
+            }
+        }
+        val good = comps.filter { it.pts.size >= 15 * s * s }.sortedBy { it.x0 }
+        if (good.isEmpty()) return null
+        val hmax = good.maxOf { it.y1 - it.y0 + 1 }
+        val isDigit = { c: Comp -> val h = c.y1 - c.y0 + 1; h > 0.6 * hmax && h > 20 * s }
+        val digs = good.filter(isDigit)
+        if (digs.isEmpty() || digs.size > 7) return null
+        val mid = digs.map { (it.y0 + it.y1) / 2.0 }.average()
+        val sb = StringBuilder()
+        var worst = 0.0
+        for (c in good) {
+            if (isDigit(c)) {
+                if (c.x1 >= rw - 2) return null
+                val gw = c.x1 - c.x0 + 1; val gh = c.y1 - c.y0 + 1
+                val g = FloatArray(gw * gh)
+                for (q in c.pts) g[(q / rw - c.y0) * gw + (q % rw - c.x0)] = 1f
+                val small = Matcher.resizeArea(Gray(gw, gh, g), 12, 18)
+                var best = -1; var bd = Double.MAX_VALUE
+                for (d in 0..9) {
+                    var e = 0.0
+                    for (yy in 0 until 18) for (xx in 0 until 12) {
+                        val diff = small.px[yy * 12 + xx] - strip[d * 12 + xx, yy] / 255f
+                        e += diff * diff
+                    }
+                    e /= 216.0
+                    if (e < bd) { bd = e; best = d }
+                }
+                worst = max(worst, bd); sb.append(('0' + best))
+            } else if ((c.y0 + c.y1) / 2.0 > mid) sb.append(',')
+        }
+        val t = sb.toString().trim(',')
+        if (worst > 0.04 || t.isEmpty()) return null
+        val parts = t.split(',')
+        if (parts.size > 1 && parts.drop(1).any { it.length != 3 }) return null
+        return t.replace(",", "").toIntOrNull()
+    }
+
     override suspend fun onLevel(env: Env, scr: Matcher.Screen, now: Long): Boolean {
+        // 關卡畫面每輪讀金幣：連續兩次一樣才算數
+        val cfg0 = Pack.config(id, "solver")
+        if (cfg0?.optJSONObject("coin") != null) {
+            val v = readCoins(scr.bmp) ?: -1
+            if (v >= 0 && v == coinPrev && v != coins) noteCoins(env, v, cfg0)
+            coinPrev = v
+        }
         val solver = Pack.config(id, "solver") ?: return false
         if (!solver.optBoolean("enabled", false)) return false
         solve(env, scr, solver, now)

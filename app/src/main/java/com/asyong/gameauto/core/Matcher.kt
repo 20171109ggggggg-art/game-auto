@@ -52,6 +52,9 @@ object Matcher {
         } catch (e: Exception) { null }
     }
 
+    /** 讀原始範本圖（灰階，不縮放）；範本包優先、沒有就用內建 assets */
+    fun gray(path: String): Gray? = rawTpl(path)
+
     @Synchronized
     private fun scaledTpl(t: Tpl, s: Float): Gray? {
         val key = "${t.path}@${t.refWidth}@$s"
