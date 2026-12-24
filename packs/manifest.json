@@ -1,5 +1,5 @@
 {
-  "version": 21,
+  "version": 22,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "common/tpl/skip_pangle_ring_tr.png",
@@ -16,7 +16,8 @@
     "screwout/tpl/start.png",
     "screwout/tpl/unlock_box.png",
     "screwout/tpl/xmas_x.png",
-    "screwout/tpl/shop_title.png"
+    "screwout/tpl/shop_title.png",
+    "screwout/tpl/screw_counter.png"
   ],
   "corner": [
     {
@@ -202,6 +203,19 @@
             0.95
           ],
           "th": 0.75
+        },
+        {
+          "name": "關卡畫面（左上螺絲計數）",
+          "kind": "level",
+          "path": "screwout/tpl/screw_counter",
+          "ref": 1159,
+          "region": [
+            0,
+            0.22,
+            0.12,
+            0.31
+          ],
+          "th": 0.85
         }
       ],
       "solver": {
