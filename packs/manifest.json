@@ -1,5 +1,5 @@
 {
-  "version": 20,
+  "version": 21,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "common/tpl/skip_pangle_ring_tr.png",
@@ -15,7 +15,8 @@
     "screwout/tpl/revive_free.png",
     "screwout/tpl/start.png",
     "screwout/tpl/unlock_box.png",
-    "screwout/tpl/xmas_x.png"
+    "screwout/tpl/xmas_x.png",
+    "screwout/tpl/shop_title.png"
   ],
   "corner": [
     {
@@ -70,6 +71,20 @@
   "games": {
     "screwout": {
       "rules": [
+        {
+          "name": "商城畫面",
+          "kind": "back",
+          "path": "screwout/tpl/shop_title",
+          "ref": 1159,
+          "region": [
+            0.3,
+            0.02,
+            0.7,
+            0.13
+          ],
+          "th": 0.75,
+          "cooldown_ms": 3000
+        },
         {
           "name": "聖誕活動 ✕",
           "kind": "close",

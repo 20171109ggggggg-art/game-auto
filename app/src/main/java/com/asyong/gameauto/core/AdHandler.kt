@@ -782,14 +782,29 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
      * 依序點角落，每點一下就確認還在不在廣告：已經回到遊戲（只剩 Game view）就停，
      * 不然剩下的角落會點到遊戲本身的按鈕（例：左上齒輪＝設定）
      */
+    /** 前景還是廣告 SDK 的畫面（依前景類別名稱） */
+    private fun adActivityNow(): Boolean {
+        val a = (svc as? AutoService)?.lastActivity ?: return false
+        val pkg = a.substringBefore('/')
+        return pkg.isNotEmpty() && (svc as AutoService).isAdActivity(pkg)
+    }
+
     private suspend fun tapCornersUntilLeft(scr: Matcher.Screen, pts: List<Pair<Float, Float>>, sec: Long) {
         val w = scr.fullW; val h = scr.fullH
+        val wasAd = adActivityNow()
         for ((i, p) in pts.withIndex()) {
             val x = (w * p.first).toInt(); val y = (h * p.second).toInt()
             env.tap(x, y)
             tapHistory.add("${sec}s 角落($x,$y)")
-            delay(1200)
-            val left = try { isOnlyGameView(scanNodes().summary) } catch (e: Exception) { false }
+            // 廣告關掉的動畫要一點時間：最多等 3.5 秒，每 0.5 秒看一次是不是已回到遊戲
+            // （之前只等 1.2 秒，廣告其實已關，第二點就點到遊戲左上角的金幣 → 跳到商城）
+            var left = false
+            for (k in 0 until 7) {
+                delay(500)
+                left = (wasAd && !adActivityNow()) ||
+                    try { isOnlyGameView(scanNodes().summary) } catch (e: Exception) { false }
+                if (left) break
+            }
             if (left) {
                 env.log.line("  點角落 ($x,$y) 後已回到遊戲，停止點其他角落（第 ${i + 1}/${pts.size} 點）")
                 return

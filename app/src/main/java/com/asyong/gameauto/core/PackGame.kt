@@ -81,7 +81,7 @@ open class PackGame(
         val screenChanged = changed(scr.bmp)
 
         // 1) 依序：close（彈窗）→ ad（看廣告拿獎勵）→ tap（流程按鈕）
-        for (kind in listOf("close", "ad", "tap")) {
+        for (kind in listOf("close", "back", "ad", "tap")) {
             for (r in rules) {
                 if (r.kind != kind) continue
                 if (now - (lastRuleTap[r.name] ?: 0) < r.cooldownMs) continue
@@ -95,10 +95,10 @@ open class PackGame(
                 lastRuleTap[r.name] = now
                 perLevel[r.name] = (perLevel[r.name] ?: 0) + 1
                 for (n in r.resets) perLevel[n] = 0
-                val what = when (kind) { "close" -> "關閉彈窗"; "ad" -> "看廣告"; else -> "點" }
-                env.log.line("${if (kind == "ad") "▶" else "✔"} $what「${r.name}」（${"%.2f".format(h.score)}）於 (${h.cx},${h.cy})")
+                val what = when (kind) { "close" -> "關閉彈窗"; "back" -> "按返回離開"; "ad" -> "看廣告"; else -> "點" }
+                env.log.line("${if (kind == "ad") "▶" else "✔"} $what「${r.name}」（${"%.2f".format(h.score)}）${if (kind == "back") "" else "於 (${h.cx},${h.cy})"}")
                 env.log.shot(scr.bmp, "${kind}_${r.name}")
-                env.tap(h.cx, h.cy)
+                if (kind == "back") env.back() else env.tap(h.cx, h.cy)
                 inc(when (kind) { "close" -> "關彈窗"; "ad" -> "看廣告"; else -> r.name })
                 if (kind == "ad") env.startAd(r.name)
                 // 過關／開始下一關：每關計數歸零
