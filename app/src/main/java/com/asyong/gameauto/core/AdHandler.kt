@@ -1,6 +1,8 @@
 package com.asyong.gameauto.core
 
 import android.accessibilityservice.AccessibilityService
+import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.os.SystemClock
@@ -17,6 +19,8 @@ import kotlinx.coroutines.delay
  *  - 認不出 → 每 15 秒存截圖＋元件樹
  *  - 倒數文字到 0、或「Reward in」60 秒沒變、或同時出現 Reward granted → 當倒數結束
  *  - 保底：150 秒沒進展 → 返回 → 點角落 → 返回並切回遊戲 → 放棄；單次最長 7 分鐘（倒數中也算）
+ *  - v1.055：同一家廣告連續 2 次靠保底才結束、第 3 次又 60 秒沒進展 → 重開遊戲（廣告根本沒有關閉鈕時用）
+ *  - v1.055：跳到外部 App 按返回 3 次還在 → 直接切回遊戲；6 次還在 → 回桌面再切回遊戲
  */
 class AdHandler(private val svc: AccessibilityService, private val env: Env) {
 
@@ -65,6 +69,10 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         private const val PANGLE_SKIP_EVERY_MS = 10_000L
         /** Unity 試玩廣告：放著不動會一直停在試玩畫面，60 秒沒進展就點一次角落把結尾頁叫出來 */
         private const val UNITY_NUDGE_MS = 90_000L
+        /** 同一家廣告連續幾次靠保底結束（間隔 30 秒內）後，下一則再 60 秒沒進展就重開遊戲 */
+        private const val RESTART_AFTER_STREAK = 2
+        private const val RESTART_GAP_MS = 30_000L
+        private const val RESTART_IDLE_MS = 60_000L
 
         /** 「Reward granted ✕」：模板＋✕ 在模板中心往右幾倍寬（舊手機版、新手機 Google 拼圖廣告版） */
         private val REWARD_XS = listOf(
@@ -119,6 +127,14 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
 
     var active = false
         private set
+    // 跨廣告記錄：同一家廣告連續靠保底才結束（例：AppLovin 試玩廣告完全沒有關閉鈕，關了又自己跳出來）
+    private var fbStreak = 0
+    private var fbEndAt = 0L
+    private var fbSdk = ""
+    private var restartArmed = false
+    private var timedOut = false
+    // 跳到外部 App 連續按返回的次數（例：MIUI 安全中心按返回沒用）
+    private var extBacks = 0
     private var game: GameModule? = null
     private var startAt = 0L
     private var segAt = 0L
@@ -264,13 +280,21 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         sdk = "未知"; pendingKey = ""; lastReveal = 0
         pangleTaps = 0; lastPangleTap = 0; unityNudged = false
         changedTicksSinceText = 0; frozenLogged = false
+        timedOut = false; extBacks = 0
+        restartArmed = fbStreak >= RESTART_AFTER_STREAK && now - fbEndAt < RESTART_GAP_MS
         env.log.line("▶ 進入廣告處理：$reason")
+        if (restartArmed) env.log.line("  （前面 $fbStreak 則 $fbSdk 廣告都靠保底才結束；這則再 ${RESTART_IDLE_MS / 1000} 秒沒進展就重開遊戲）")
         env.status("廣告處理中…")
     }
 
     fun cancel() { active = false; game = null }
 
     private fun finish(msg: String) {
+        val now = SystemClock.uptimeMillis()
+        if (stallStep >= 1 || timedOut) {
+            fbStreak = if (sdk == fbSdk && now - fbEndAt < RESTART_GAP_MS) fbStreak + 1 else 1
+            fbSdk = sdk; fbEndAt = now
+        } else fbStreak = 0
         active = false
         game = null
         env.log.line(msg)
@@ -334,11 +358,29 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                 adSeenAt = now
                 env.log.line("  廣告已出現（${sec}s，跳到 $pkg）")
             }
-            env.log.line("  廣告跳到外部（$pkg），按返回")
-            env.back()
-            delay(1500)
+            extBacks++
+            when {
+                extBacks >= 6 && extBacks % 3 == 0 -> {
+                    env.log.line("  外部 App（$pkg）按返回 ${extBacks - 1} 次還在，回桌面再切回遊戲（${sec}s）")
+                    svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                    delay(1200)
+                    bringToFront(g.pkg)
+                    delay(1500)
+                }
+                extBacks == 4 -> {
+                    env.log.line("  外部 App（$pkg）按返回 3 次還在，直接切回遊戲（${sec}s）")
+                    bringToFront(g.pkg)
+                    delay(1500)
+                }
+                else -> {
+                    if (extBacks <= 3) env.log.line("  廣告跳到外部（$pkg），按返回")
+                    env.back()
+                    delay(1500)
+                }
+            }
             return
         }
+        extBacks = 0
 
         (env as? AutoService)?.step = "讀取廣告元件"
         val nodes = scanNodes()
@@ -377,7 +419,13 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
             env.back()
             delay(1000)
             bringToFront(g.pkg)
+            timedOut = true
             finish("✖ 廣告處理超過 ${AD_MAX_MS / 1000} 秒，按返回並切回遊戲")
+            return
+        }
+        // 同一家廣告一直關不掉（前面連續幾則都靠保底才結束）→ 這則 60 秒沒進展就重開遊戲
+        if (restartArmed && sdk == fbSdk && now - lastProgress >= RESTART_IDLE_MS) {
+            restartGame(g, scr, sec)
             return
         }
         // 「Close Ad? You will lose your reward」→ 一律按 RESUME 繼續看（不放棄獎勵）
@@ -747,6 +795,28 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
                 return
             }
         }
+    }
+
+    /** 廣告完全關不掉：回桌面 → 結束遊戲背景程序 → 用清空工作的方式重新啟動遊戲（廣告畫面會一起被清掉） */
+    private suspend fun restartGame(g: GameModule, scr: Matcher.Screen, sec: Long) {
+        env.log.line("  ✖ $sdk 廣告連續 $fbStreak 次靠保底才結束，這則又 ${RESTART_IDLE_MS / 1000} 秒沒進展 → 重開遊戲（${sec}s）")
+        env.log.shot(scr.bmp, "ad_restart_game")
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        delay(1500)
+        try {
+            (svc.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).killBackgroundProcesses(g.pkg)
+        } catch (e: Exception) {
+            env.log.line("  結束遊戲背景程序失敗：${e.javaClass.simpleName}")
+        }
+        delay(1500)
+        svc.packageManager.getLaunchIntentForPackage(g.pkg)?.let {
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            try { svc.startActivity(it) } catch (e: Exception) { env.log.line("  重新啟動遊戲失敗：${e.javaClass.simpleName}") }
+        }
+        delay(5000)
+        fbStreak = 0; restartArmed = false
+        stallStep = 0
+        finish("✖ 廣告關不掉，已重開遊戲（${sec}s）")
     }
 
     private fun bringToFront(pkg: String) {

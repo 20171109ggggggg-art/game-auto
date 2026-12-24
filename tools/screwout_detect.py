@@ -39,6 +39,22 @@ def tray_colors(im, cfg):
         out.append((nearest(lab((r, g, b)), fr, cfg.get('frame_dist', 20)), filled))
     return out
 
+def white_textured(im, x, y, r, cfg):
+    """白螺絲要有立體陰影／十字刻痕：圓心 0.7r 內灰階 p90-p10 ≥ 門檻、p10 ≥ 門檻。
+    平平一片白（牛奶盒花紋、罐身條紋）明暗差太小；白字（MILK）會混到底色、p10 太暗。
+    white_texture=[最小明暗差, 最小 p10]；設成 [] 就不檢查。（跟 ScrewOut.kt 一樣）"""
+    wt = cfg.get('white_texture', [35, 160])
+    if not wt or len(wt) < 2: return True
+    H, W = im.shape[:2]; rad = 0.7 * r; v = []
+    for yy in range(int(y - rad), int(y + rad) + 1):
+        for xx in range(int(x - rad), int(x + rad) + 1):
+            if (xx - x) ** 2 + (yy - y) ** 2 > rad * rad or xx < 0 or yy < 0 or xx >= W or yy >= H: continue
+            b, g, rd = im[yy, xx]
+            v.append(int(0.299 * rd + 0.587 * g + 0.114 * b))
+    if len(v) < 5: return True
+    v.sort(); p10 = v[int(len(v) * 0.1)]; p90 = v[int(len(v) * 0.9)]
+    return p90 - p10 >= wt[0] and p10 >= wt[1]
+
 def find_screws(im, cfg):
     sc, _ = refs(cfg); H, W = im.shape[:2]; k = 2
     a = cfg.get('area', [0, 0.25, 1, 0.82])
@@ -94,6 +110,7 @@ def find_screws(im, cfg):
         rr = max(3, int(r * 0.4)); p = im[max(0, y - rr):y + rr, max(0, x - rr):x + rr].reshape(-1, 3)
         b, g, rd = [int(np.median(p[:, i])) for i in range(3)]
         name = nearest(lab((rd, g, b)), sc, cfg.get('screw_dist', 30))
+        if name == 'white' and not white_textured(im, x, y, r, cfg): continue
         if name: out.append((x, y, r, name))
     return out
 

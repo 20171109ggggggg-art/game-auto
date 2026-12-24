@@ -17,6 +17,8 @@ interface Env {
     fun isAdActivity(gamePkg: String): Boolean = false
     /** 滑動（原始解析度座標），用來旋轉 3D 模型等 */
     suspend fun swipe(x0: Int, y0: Int, x1: Int, y1: Int, ms: Long = 350): Boolean = false
+    /** 馬上再截一張圖（例：等動畫結束後確認結果）；呼叫的人負責 recycle()；失敗回傳 null */
+    suspend fun freshShot(): android.graphics.Bitmap? = null
 }
 
 /** 廣告模式中回到遊戲主畫面時，模組的判斷結果 */

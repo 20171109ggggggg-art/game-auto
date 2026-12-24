@@ -132,18 +132,30 @@ object ScrewOut : PackGame(
                 lastProgressAt = now; stuckTicks = 0; rotations = 0; probeDone = false
                 inc("拔螺絲")
                 okSinceRotate++
-                // 飛去哪裡：暫放格多一顆＝進暫放格；盒子數量變多或換盒子＝進盒子
-                val toBuf = tapBuf >= 0 && buf > tapBuf
-                val toBox = !toBuf && tapTrays.isNotEmpty() && trayInfo.all { it.first != null } &&
-                    (trayInfo.map { it.first } != tapTrays.map { it.first } || trayInfo.sumOf { it.second } > tapTrays.sumOf { it.second })
+                // 飛去哪裡：暫放格多一顆＝進暫放格；同色盒子多一顆或換盒子＝進盒子。
+                // v1.055：看起來進了暫放格時，螺絲可能還在飛（剛好飛過暫放格那排），等 1 秒再截一張確認
+                var trayNow = trayInfo; var bufNow = buf; var shot2: Bitmap? = null
+                if (tapBuf >= 0 && buf > tapBuf && !tapDump) {
+                    delay(1000)
+                    shot2 = env.freshShot()
+                    shot2?.let { b2 -> trayNow = trayColors(b2, cfg); bufNow = bufferCount(b2, cfg); curTrays = trayNow; curBuf = bufNow }
+                }
+                // 點的那個顏色的盒子：數量變多，或（原本已 2 顆）換成別的盒子＝這顆進盒子了
+                val ti = tapTrays.indexOfFirst { it.first == t.color }
+                val colorInBox = ti >= 0 && ti < trayNow.size && trayNow[ti].first != null &&
+                    ((trayNow[ti].first == t.color && trayNow[ti].second > tapTrays[ti].second) || trayNow[ti].first != t.color)
+                val toBuf = tapBuf >= 0 && bufNow > tapBuf && !colorInBox
+                val toBox = !toBuf && (colorInBox || (tapTrays.isNotEmpty() && trayNow.all { it.first != null } &&
+                    (trayNow.map { it.first } != tapTrays.map { it.first } || trayNow.sumOf { it.second } > tapTrays.sumOf { it.second })))
                 val where = when {
                     toBuf && tapDump -> "進暫放格（刻意放）"
-                    toBuf -> { bufByColor[t.color] = (bufByColor[t.color] ?: 0) + 1; inc("顏色認錯"); "⚠ 進了暫放格（顏色認錯，盒子 ${tapTrays.joinToString("/") { "${it.first}${it.second}" }}，暫放 $tapBuf→$buf）" }
-                    toBox -> { if (!tapDump) boxByColor[t.color] = (boxByColor[t.color] ?: 0) + 1; "進盒子" }
-                    else -> "去向不明（暫放 $tapBuf→$buf）"
+                    toBuf -> { bufByColor[t.color] = (bufByColor[t.color] ?: 0) + 1; inc("顏色認錯"); "⚠ 進了暫放格（顏色認錯，盒子 ${tapTrays.joinToString("/") { "${it.first}${it.second}" }}，暫放 $tapBuf→$bufNow${if (shot2 != null) "，1 秒後再確認" else ""}）" }
+                    toBox -> { if (!tapDump) boxByColor[t.color] = (boxByColor[t.color] ?: 0) + 1; if (shot2 != null) "進盒子（1 秒後再確認，原本以為進暫放格）" else "進盒子" }
+                    else -> "去向不明（暫放 $tapBuf→$bufNow）"
                 }
                 env.log.line("    ✔ ${t.color} (${t.x},${t.y}) 拔掉了 → $where")
-                if (toBuf && !tapDump) env.log.shot(bmp, "wrong_color_${t.color}")
+                if (toBuf && !tapDump) env.log.shot(shot2 ?: bmp, "wrong_color_${t.color}")
+                shot2?.recycle()
             }
         }
         lastTap = null
@@ -564,9 +576,36 @@ object ScrewOut : PackGame(
             }
             if (n == 0) continue
             val name = nearest(lab(median(R, n), median(G, n), median(B, n)), screwRefs, maxD) ?: continue
+            if (name == "white" && !whiteTextured(bmp, p[0], p[1], p[2], cfg)) continue
             out.add(Screw(p[0], p[1], p[2], name))
         }
         return out
+    }
+
+    /**
+     * 白螺絲要有立體陰影／十字刻痕：圓心 0.7r 內灰階 p90-p10 ≥ white_texture[0]、p10 ≥ white_texture[1]（預設 35、160）。
+     * 平平一片白（牛奶盒花紋、罐身條紋）明暗差太小；白字（MILK）會混到底色、p10 太暗。white_texture 設成 [] 就不檢查。
+     * 跟 tools/screwout_detect.py 的 white_textured() 一樣。
+     */
+    private fun whiteTextured(bmp: Bitmap, cx: Int, cy: Int, r: Int, cfg: JSONObject): Boolean {
+        val wt = cfg.optJSONArray("white_texture")
+        val minRange: Int; val minP10: Int
+        if (wt == null) { minRange = 35; minP10 = 160 }
+        else if (wt.length() < 2) return true
+        else { minRange = wt.getInt(0); minP10 = wt.getInt(1) }
+        val w = bmp.width; val h = bmp.height
+        val rad = 0.7 * r
+        val v = ArrayList<Int>()
+        for (yy in (cy - rad).toInt()..(cy + rad).toInt()) for (xx in (cx - rad).toInt()..(cx + rad).toInt()) {
+            val dx = (xx - cx).toDouble(); val dy = (yy - cy).toDouble()
+            if (dx * dx + dy * dy > rad * rad || xx < 0 || yy < 0 || xx >= w || yy >= h) continue
+            val c = bmp.getPixel(xx, yy)
+            v.add((0.299 * ((c shr 16) and 255) + 0.587 * ((c shr 8) and 255) + 0.114 * (c and 255)).toInt())
+        }
+        if (v.size < 5) return true
+        v.sort()
+        val p10 = v[(v.size * 0.1).toInt()]; val p90 = v[(v.size * 0.9).toInt()]
+        return p90 - p10 >= minRange && p10 >= minP10
     }
 
     /** 標記圖：圈出找到的螺絲（紅＝會點、黑＝不同色），上方寫盒子顏色 */

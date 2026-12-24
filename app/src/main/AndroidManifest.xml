@@ -12,6 +12,8 @@
     </queries>
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 廣告關不掉時重開遊戲：先結束遊戲的背景程序 -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
 
     <application
         android:usesCleartextTraffic="true"

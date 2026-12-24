@@ -99,6 +99,8 @@ object BerryFactory : GameModule() {
     private var nav = Nav.NONE
     private var navAt = 0L
     private var navTries = 0
+    /** 上一次 tick 的時間：看廣告時不會呼叫 tick，中間停掉的時間不算進物流辦公室流程的 60 秒（v1.055） */
+    private var lastTickAt = 0L
     private var lastSkipTrip = 0L
     private var nSkip = 0
 
@@ -202,7 +204,7 @@ object BerryFactory : GameModule() {
     private var lastNotHomeLog = 0L
 
     override fun reset() {
-        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; nPick = 0; lastPickAt = 0; x2Used = false; nX2 = 0; nav = Nav.NONE; lastSkipTrip = 0; nSkip = 0; nBuild = 0; nAutoOn = 0; lastBuildAt = 0; lastAutoOnAt = 0; tryInRow = 0; lastNotHomeLog = 0; lastArmed = null; afterTry = false
+        nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; nPick = 0; lastPickAt = 0; x2Used = false; nX2 = 0; nav = Nav.NONE; lastSkipTrip = 0; nSkip = 0; nBuild = 0; nAutoOn = 0; lastBuildAt = 0; lastAutoOnAt = 0; tryInRow = 0; lastNotHomeLog = 0; lastArmed = null; afterTry = false; lastTickAt = 0
     }
 
     override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim、物流辦公室 ACCEPT $nLogi、叫醒堆高機 $nWake、選非金錢獎勵 $nPick、REWARD X2 $nX2、辦公室加速 $nSkip、BUILD $nBuild、AUTO ORDER 改 ON $nAutoOn"
@@ -250,6 +252,9 @@ object BerryFactory : GameModule() {
     private fun packHome(scr: Matcher.Screen) = com.asyong.gameauto.core.Pack.rules(id).any { packRuleHit(scr, it) != null }
 
     override suspend fun tick(env: Env, scr: Matcher.Screen) {
+        val tNow = SystemClock.uptimeMillis()
+        if (lastTickAt > 0 && tNow - lastTickAt > 8_000 && nav != Nav.NONE) navAt += tNow - lastTickAt
+        lastTickAt = tNow
         if (packRules(env, scr)) return
         val wh = scr.find("warehouse", WAREHOUSE)
         if (wh.score < TH_HOME) {

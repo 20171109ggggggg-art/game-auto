@@ -179,6 +179,13 @@ class AutoService : AccessibilityService(), Env {
         performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
+    override suspend fun freshShot(): Bitmap? {
+        withContext(Dispatchers.Main) { overlay?.alpha = 0f }
+        delay(80)
+        return try { withTimeoutOrNull(5000) { screenshot() } }
+               finally { withContext(Dispatchers.Main) { overlay?.alpha = 1f } }
+    }
+
     // ───────────── 開始／停止 ─────────────
 
     fun startLoop() {
