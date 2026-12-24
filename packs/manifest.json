@@ -1,9 +1,11 @@
 {
-  "version": 17,
+  "version": 18,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "common/tpl/skip_pangle_ring_tr.png",
+    "common/tpl/skip_unity_tl.png",
     "common/tpl/x_gray_circle_tr.png",
+    "common/tpl/x_inmobi_close_pill.png",
     "screwout/tpl/hammer.png",
     "screwout/tpl/level_ad100.png",
     "screwout/tpl/next_level.png",
@@ -35,6 +37,30 @@
         0.75,
         0.0,
         1.0,
+        0.12
+      ],
+      "th": 0.85
+    },
+    {
+      "label": "橫幅左上 × Close（InMobi）",
+      "path": "common/tpl/x_inmobi_close_pill",
+      "ref": 720,
+      "region": [
+        0.0,
+        0.12,
+        0.6,
+        0.62
+      ],
+      "th": 0.85
+    },
+    {
+      "label": "左上 Unity ▶|",
+      "path": "common/tpl/skip_unity_tl",
+      "ref": 720,
+      "region": [
+        0.0,
+        0.0,
+        0.25,
         0.12
       ],
       "th": 0.85
