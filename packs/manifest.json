@@ -1,5 +1,5 @@
 {
-  "version": 22,
+  "version": 23,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "common/tpl/skip_pangle_ring_tr.png",
@@ -17,7 +17,11 @@
     "screwout/tpl/unlock_box.png",
     "screwout/tpl/xmas_x.png",
     "screwout/tpl/shop_title.png",
-    "screwout/tpl/screw_counter.png"
+    "screwout/tpl/screw_counter.png",
+    "berry/tpl/factory_future_x.png",
+    "berry/tpl/sci_invest_x.png",
+    "berry/tpl/shop_x.png",
+    "berry/tpl/stockup_x.png"
   ],
   "corner": [
     {
@@ -759,7 +763,64 @@
       }
     },
     "berry": {
-      "rules": []
+      "rules": [
+        {
+          "name": "商店 SHOP ✕",
+          "kind": "close",
+          "path": "berry/tpl/shop_x",
+          "ref": 720,
+          "region": [
+            0.6,
+            0.0,
+            1.0,
+            0.2
+          ],
+          "th": 0.85,
+          "cooldown_ms": 3000
+        },
+        {
+          "name": "WORKSHOP STOCK-UP 活動 ✕",
+          "kind": "close",
+          "path": "berry/tpl/stockup_x",
+          "ref": 720,
+          "region": [
+            0.6,
+            0.0,
+            1.0,
+            0.2
+          ],
+          "th": 0.85,
+          "cooldown_ms": 3000
+        },
+        {
+          "name": "FACTORY FUTURE 活動 ✕",
+          "kind": "close",
+          "path": "berry/tpl/factory_future_x",
+          "ref": 720,
+          "region": [
+            0.6,
+            0.0,
+            1.0,
+            0.2
+          ],
+          "th": 0.85,
+          "cooldown_ms": 3000
+        },
+        {
+          "name": "SCIENTIFIC INVESTMENTS 充值 ✕",
+          "kind": "close",
+          "path": "berry/tpl/sci_invest_x",
+          "ref": 720,
+          "region": [
+            0.6,
+            0.25,
+            1.0,
+            0.5
+          ],
+          "th": 0.85,
+          "cooldown_ms": 3000
+        }
+      ]
     }
   },
   "tpl_override": {}
