@@ -1,11 +1,16 @@
 {
-  "version": 23,
+  "version": 24,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
+    "berry/tpl/factory_future_x.png",
+    "berry/tpl/sci_invest_x.png",
+    "berry/tpl/shop_x.png",
+    "berry/tpl/stockup_x.png",
     "common/tpl/skip_pangle_ring_tr.png",
     "common/tpl/skip_unity_tl.png",
     "common/tpl/x_gray_circle_tr.png",
     "common/tpl/x_inmobi_close_pill.png",
+    "common/tpl/x_reward_zh_tr.png",
     "screwout/tpl/coin_digits.png",
     "screwout/tpl/hammer.png",
     "screwout/tpl/level_ad100.png",
@@ -13,15 +18,11 @@
     "screwout/tpl/revive_ad100.png",
     "screwout/tpl/revive_coin190.png",
     "screwout/tpl/revive_free.png",
+    "screwout/tpl/screw_counter.png",
+    "screwout/tpl/shop_title.png",
     "screwout/tpl/start.png",
     "screwout/tpl/unlock_box.png",
-    "screwout/tpl/xmas_x.png",
-    "screwout/tpl/shop_title.png",
-    "screwout/tpl/screw_counter.png",
-    "berry/tpl/factory_future_x.png",
-    "berry/tpl/sci_invest_x.png",
-    "berry/tpl/shop_x.png",
-    "berry/tpl/stockup_x.png"
+    "screwout/tpl/xmas_x.png"
   ],
   "corner": [
     {
@@ -68,6 +69,18 @@
         0.0,
         0.0,
         0.25,
+        0.12
+      ],
+      "th": 0.85
+    },
+    {
+      "label": "右上「已發放獎勵 ✕」（Google 拼圖試玩廣告，中文版）",
+      "path": "common/tpl/x_reward_zh_tr",
+      "ref": 1220,
+      "region": [
+        0.75,
+        0.0,
+        1.0,
         0.12
       ],
       "th": 0.85
