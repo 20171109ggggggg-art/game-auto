@@ -1,5 +1,5 @@
 {
-  "version": 24,
+  "version": 25,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "berry/tpl/factory_future_x.png",
@@ -15,6 +15,7 @@
     "screwout/tpl/hammer.png",
     "screwout/tpl/level_ad100.png",
     "screwout/tpl/next_level.png",
+    "screwout/tpl/pass_popup_x.png",
     "screwout/tpl/revive_ad100.png",
     "screwout/tpl/revive_coin190.png",
     "screwout/tpl/revive_free.png",
@@ -101,6 +102,20 @@
             0.13
           ],
           "th": 0.75,
+          "cooldown_ms": 3000
+        },
+        {
+          "name": "通行證購買彈窗 ✕",
+          "kind": "close",
+          "path": "screwout/tpl/pass_popup_x",
+          "ref": 1220,
+          "region": [
+            0.55,
+            0.05,
+            1.0,
+            0.45
+          ],
+          "th": 0.88,
           "cooldown_ms": 3000
         },
         {
