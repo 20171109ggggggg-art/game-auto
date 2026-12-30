@@ -33,6 +33,8 @@ open class PackGame(
     private var lastUnknownShot = 0L
     protected var inLevel = false
     protected var levelSince = 0L
+    /** 關閉彈窗防呆：按鈕被變暗先不點、連點沒效就停用並按返回（見 CloseGuard） */
+    protected val closeGuard = CloseGuard()
 
     companion object {
         private const val LEARN_EVERY_MS = 5_000L
@@ -44,6 +46,7 @@ open class PackGame(
         counts.clear(); lastRuleTap.clear(); perLevel.clear()
         lastLearnShot = 0; learnShots = 0; lastSig = null; lastUnknownShot = 0
         inLevel = false; levelSince = 0
+        closeGuard.reset()
     }
 
     override fun summary(): String = counts.entries.joinToString("、") { "${it.key} ${it.value}" }.ifEmpty { "（沒有動作）" }
@@ -85,6 +88,7 @@ open class PackGame(
             for (r in rules) {
                 if (r.kind != kind) continue
                 if (now - (lastRuleTap[r.name] ?: 0) < r.cooldownMs) continue
+                if (kind == "close" && closeGuard.blocked(r, now)) continue
                 val ov = ruleOverride(env, scr, r)
                 if (ov == false) continue
                 if (ov != true) {
@@ -92,6 +96,10 @@ open class PackGame(
                     if (r.after.isNotEmpty() && (perLevel[r.after] ?: 0) < r.afterCount) continue
                 }
                 val h = ruleHit(scr, r) ?: continue
+                if (kind == "close") {
+                    if (closeGuard.dimSkip(env, scr, h, r)) continue
+                    if (closeGuard.beforeTap(env, scr, r, now)) { lastRuleTap[r.name] = now; return }
+                } else closeGuard.other()
                 lastRuleTap[r.name] = now
                 perLevel[r.name] = (perLevel[r.name] ?: 0) + 1
                 for (n in r.resets) perLevel[n] = 0
@@ -111,7 +119,7 @@ open class PackGame(
         // 2) 關卡中？
         val levelHit = rules.firstOrNull { it.kind == "level" && ruleHit(scr, it) != null }
         if (levelHit != null) {
-            if (!inLevel) { inLevel = true; levelSince = now; env.log.line("▶ 進入關卡"); onEnterLevel(now) }
+            if (!inLevel) { inLevel = true; levelSince = now; closeGuard.other(); env.log.line("▶ 進入關卡"); onEnterLevel(now) }
             if (!onLevel(env, scr, now)) {
                 learn(env, scr, now, screenChanged, "learn_level")
                 env.status("學習模式：關卡畫面截圖中（$learnShots 張）")

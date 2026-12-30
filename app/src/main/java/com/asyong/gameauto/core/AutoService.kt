@@ -118,12 +118,59 @@ class AutoService : AccessibilityService(), Env {
         }
 
     override suspend fun tap(x: Int, y: Int): Boolean {
+        if (!waitHeadsUpGone(x, y)) return false
         val prev = step
         step = "點擊 ($x,$y)"
         val r = withTimeoutOrNull(5000) { tapRaw(x, y) }
         step = prev
         if (r == null) log.line("⚠ 點擊 ($x,$y) 5 秒沒有回應，略過")
         return r ?: false
+    }
+
+    // ───── 頂端通知橫幅（heads-up）防呆（v1.058）─────
+    // 2026/12/30：要點遊戲右上角的 ✕ 時，剛好跳出蝦皮通知橫幅蓋在上面，點到通知就跳去蝦皮。
+    // 點螢幕上方之前，先看 systemui 有沒有一個比狀態列高很多的視窗蓋住這個點（＝通知橫幅或下拉選單）；
+    // 有的話等它收起（最多 6 秒），還在就這次不點。
+    private var huSkips = 0
+    private var huDisabled = false
+
+    private fun statusBarPx(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else (24 * resources.displayMetrics.density).toInt()
+    }
+
+    /** systemui 有比狀態列高很多（但不到半個螢幕）的視窗蓋住 (x,y)：通知橫幅 */
+    private fun headsUpCovers(x: Int, y: Int): Boolean = try {
+        val sb = statusBarPx()
+        val screenH = resources.displayMetrics.heightPixels
+        val r = android.graphics.Rect()
+        windows.any { w ->
+            if (w.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+            w.getBoundsInScreen(r)
+            if (!r.contains(x, y) || r.height() <= sb * 3 / 2 || r.height() >= screenH / 2) return@any false
+            w.root?.packageName?.toString() == "com.android.systemui"
+        }
+    } catch (e: Exception) { false }
+
+    /** 回傳 false＝通知橫幅一直蓋著，這次不要點 */
+    private suspend fun waitHeadsUpGone(x: Int, y: Int): Boolean {
+        if (huDisabled || y > resources.displayMetrics.heightPixels * 3 / 10) return true
+        if (!headsUpCovers(x, y)) return true
+        log.line("  頂端有通知橫幅蓋住 ($x,$y)，等它收起再點")
+        var waited = 0
+        while (waited < 6000) {
+            delay(500); waited += 500
+            if (!headsUpCovers(x, y)) { huSkips = 0; log.line("  通知橫幅收起了（${waited / 1000.0} 秒），繼續點"); return true }
+        }
+        huSkips++
+        // 保險：連續 3 次等不到收起，可能是這支手機的 systemui 視窗本來就長這樣，這次執行就不再檢查
+        if (huSkips >= 3) {
+            huDisabled = true
+            log.line("  ⚠ 連續 3 次頂端都被 systemui 視窗蓋住，可能是手機本身的版面，這次執行不再檢查通知橫幅")
+            return true
+        }
+        log.line("  通知橫幅 6 秒都沒收起，這次不點 ($x,$y)")
+        return false
     }
 
     private suspend fun tapRaw(x: Int, y: Int): Boolean = withContext(Dispatchers.Main) {
@@ -192,6 +239,7 @@ class AutoService : AccessibilityService(), Env {
         if (isRunning) return
         session = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         logs.clear()
+        huSkips = 0; huDisabled = false
         current = null
         ad.cancel()
         Games.ALL.forEach { it.reset() }

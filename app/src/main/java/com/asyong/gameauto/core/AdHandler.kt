@@ -207,6 +207,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
     /** 連續兩輪確認：上一輪看到、還沒點的按鈕 */
     private var pendingKey = ""
     private var lastReveal = 0L
+    private var alReveals = 0
     private var pangleTaps = 0
     private var lastPangleTap = 0L
     private var unityNudged = false
@@ -277,7 +278,7 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         lastCountLog = 0; lastCountShot = 0
         lastPkgSeen = null
         tapHistory.clear(); unknownDumps = 0
-        sdk = "未知"; pendingKey = ""; lastReveal = 0
+        sdk = "未知"; pendingKey = ""; lastReveal = 0; alReveals = 0
         pangleTaps = 0; lastPangleTap = 0; unityNudged = false
         changedTicksSinceText = 0; frozenLogged = false
         timedOut = false; extBacks = 0
@@ -640,6 +641,14 @@ class AdHandler(private val svc: AccessibilityService, private val env: Env) {
         if (sdk == "AppLovin" && now - adSeenAt >= AL_REVEAL_AFTER_MS && now - lastReveal >= AL_REVEAL_EVERY_MS
             && (lastCountdownAt == 0L || now - lastCountdownAt >= 15_000)) {
             lastReveal = now
+            alReveals++
+            // v1.058：每隔一次改點右上（12/30 實測關閉鈕是隱形的，在右上 (0.93,0.078)，原本要等畫面靜止 45 秒才點到）
+            if (alReveals % 2 == 0) {
+                env.log.line("  AppLovin：左上叫不出關閉鈕，試點右上角隱形關閉鈕（${sec}s）")
+                markedShot(scr.bmp, "ad_applovin_reveal", (scr.fullW * 0.93f).toInt(), (scr.fullH * 0.078f).toInt())
+                tapCornersUntilLeft(scr, listOf(0.93f to 0.078f, 0.93f to 0.065f), sec)
+                return
+            }
             val x = (scr.fullW * 0.098f).toInt(); val y = (scr.fullH * 0.045f).toInt()
             env.log.line("  AppLovin：點左上角 ($x,$y) 叫出淡出的關閉鈕（${sec}s）")
             markedShot(scr.bmp, "ad_applovin_reveal", x, y)

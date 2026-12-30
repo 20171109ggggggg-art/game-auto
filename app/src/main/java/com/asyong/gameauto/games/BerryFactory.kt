@@ -205,6 +205,7 @@ object BerryFactory : GameModule() {
 
     override fun reset() {
         nAccept = 0; nVip = 0; nGet = 0; nTry = 0; nClaim = 0; nLogi = 0; nWake = 0; nPick = 0; lastPickAt = 0; x2Used = false; nX2 = 0; nav = Nav.NONE; lastSkipTrip = 0; nSkip = 0; nBuild = 0; nAutoOn = 0; lastBuildAt = 0; lastAutoOnAt = 0; tryInRow = 0; lastNotHomeLog = 0; lastArmed = null; afterTry = false; lastTickAt = 0
+        closeGuard.reset()
     }
 
     override fun summary() = "一般訂單 $nAccept、VIP $nVip、領取 GET $nGet、TRY AGAIN $nTry、寶箱 CLAIM $nClaim、物流辦公室 ACCEPT $nLogi、叫醒堆高機 $nWake、選非金錢獎勵 $nPick、REWARD X2 $nX2、辦公室加速 $nSkip、BUILD $nBuild、AUTO ORDER 改 ON $nAutoOn"
@@ -223,6 +224,7 @@ object BerryFactory : GameModule() {
 
     // 範本包 games.berry.rules：新彈窗 ✕（close）、其他要點的按鈕（tap），每日排程任務可以直接加，不用改程式
     private val packTapAt = HashMap<String, Long>()
+    private val closeGuard = com.asyong.gameauto.core.CloseGuard()
     private fun packRuleHit(scr: Matcher.Screen, r: com.asyong.gameauto.core.Pack.Rule): com.asyong.gameauto.core.Hit? {
         val h = scr.find(r.name, r.tpl)
         if (h.score < r.th) return null
@@ -238,7 +240,12 @@ object BerryFactory : GameModule() {
         for (r in com.asyong.gameauto.core.Pack.rules(id)) {
             if (r.kind != "close" && r.kind != "tap") continue
             if (now - (packTapAt[r.name] ?: 0L) < r.cooldownMs) continue
+            if (r.kind == "close" && closeGuard.blocked(r, now)) continue
             val h = packRuleHit(scr, r) ?: continue
+            if (r.kind == "close") {
+                if (closeGuard.dimSkip(env, scr, h, r)) continue
+                if (closeGuard.beforeTap(env, scr, r, now)) { packTapAt[r.name] = now; delay(1500); return true }
+            } else closeGuard.other()
             packTapAt[r.name] = now
             env.log.line("✔ 範本包規則「${r.name}」（${f(h.score)}）於 (${h.cx},${h.cy})")
             env.log.shot(scr.bmp, "pack_${r.name}")
