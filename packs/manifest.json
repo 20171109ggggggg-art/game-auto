@@ -1,5 +1,5 @@
 {
-  "version": 27,
+  "version": 28,
   "note": "遠端範本包。App 開始時與每 6 小時檢查 version，變大就下載 files 並套用。由每日排程任務維護。",
   "files": [
     "berry/tpl/factory_future_x.png",
@@ -8,10 +8,12 @@
     "berry/tpl/stockup_x.png",
     "common/tpl/skip_pangle_ring_tr.png",
     "common/tpl/skip_unity_tl.png",
+    "common/tpl/x_google_continue_zh.png",
     "common/tpl/x_gray_circle_tr.png",
     "common/tpl/x_inmobi_close_pill.png",
     "common/tpl/x_reward_zh_tr.png",
     "screwout/tpl/coin_digits.png",
+    "screwout/tpl/dialog_x_blue.png",
     "screwout/tpl/hammer.png",
     "screwout/tpl/level_ad100.png",
     "screwout/tpl/next_level.png",
@@ -85,6 +87,18 @@
         0.12
       ],
       "th": 0.85
+    },
+    {
+      "label": "對話框「繼續」（Google「關閉廣告？您將無法獲得獎勵」→ 繼續看）",
+      "path": "common/tpl/x_google_continue_zh",
+      "ref": 1220,
+      "region": [
+        0.5,
+        0.45,
+        1.0,
+        0.72
+      ],
+      "th": 0.88
     }
   ],
   "games": {
@@ -130,6 +144,20 @@
             0.24
           ],
           "th": 0.85,
+          "cooldown_ms": 3000
+        },
+        {
+          "name": "確認或評價彈窗 ✕（藍色標題）",
+          "kind": "close",
+          "path": "screwout/tpl/dialog_x_blue",
+          "ref": 1220,
+          "region": [
+            0.74,
+            0.31,
+            0.93,
+            0.4
+          ],
+          "th": 0.88,
           "cooldown_ms": 3000
         },
         {
